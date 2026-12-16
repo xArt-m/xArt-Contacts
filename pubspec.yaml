@@ -1,7 +1,7 @@
 name: xart_contacts
-description: xArt Contacts - fast offline contact manager
+description: xArt Contacts - offline contact manager
 publish_to: 'none'
-version: 2.0.1+2
+version: 3.0.1+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

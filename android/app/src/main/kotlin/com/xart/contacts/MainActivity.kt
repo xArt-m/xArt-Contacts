@@ -14,88 +14,108 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.xart.contacts/native"
     private val executor = Executors.newSingleThreadExecutor()
+    private var methodChannel: MethodChannel? = null
     private var permissionResult: MethodChannel.Result? = null
     private val permissionCode = 7401
-    // Conservative starting point: 100 contacts x 4 provider operations = 400 ops.
-    // Tune only after measuring on the target device.
-    private val contactsPerBatch = 100
+    private val cancelRequested = AtomicBoolean(false)
+    private val maxContactsPerRequest = 500
+    private val contactsPerBatch = 50
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "requestPermissions" -> requestContactsPermission(result)
-                    "createContacts" -> {
-                        if (!hasPermission()) {
-                            result.error("permission", "Contacts permission is required", null)
-                            return@setMethodCallHandler
-                        }
-                        val phone = call.argument<String>("startPhone") ?: ""
-                        val name = call.argument<String>("baseName") ?: ""
-                        val count = call.argument<Int>("count") ?: 0
-                        val batchId = call.argument<String>("batchId") ?: UUID.randomUUID().toString()
-                        if (!phone.matches(Regex("\\d{7,15}")) || name.isBlank() ||
-                            name.length > 60 || count !in 1..10000) {
-                            result.error("invalid_args", "Invalid contact generation arguments", null)
-                            return@setMethodCallHandler
-                        }
-                        executor.execute {
-                            val started = System.nanoTime()
-                            try {
-                                val created = insertGeneratedContacts(phone, name, count, batchId)
-                                val elapsed = (System.nanoTime() - started) / 1_000_000
-                                runOnUiThread {
-                                    result.success(
-                                        mapOf(
-                                            "requested" to count,
-                                            "created" to created,
-                                            "elapsedMs" to elapsed
-                                        )
-                                    )
-                                }
-                            } catch (e: Exception) {
-                                val elapsed = (System.nanoTime() - started) / 1_000_000
-                                runOnUiThread {
-                                    result.error(
-                                        "insert_failed",
-                                        "Creation stopped after a provider error (${elapsed}ms): ${e.message}",
-                                        mapOf("batchId" to batchId)
-                                    )
-                                }
-                            }
-                        }
+        methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        methodChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "requestPermissions" -> requestContactsPermission(result)
+                "createContacts" -> {
+                    if (!hasPermission()) {
+                        result.error("permission", "Contacts permission is required", null)
+                        return@setMethodCallHandler
                     }
-                    "deleteCreated" -> {
-                        if (!hasPermission()) {
-                            result.error("permission", "Contacts permission is required", null)
-                            return@setMethodCallHandler
-                        }
-                        executor.execute {
-                            try {
-                                val count = deleteCreatedContacts()
-                                runOnUiThread { result.success(count) }
-                            } catch (e: Exception) {
-                                runOnUiThread { result.error("delete_failed", e.message, null) }
-                            }
-                        }
+                    val phone = call.argument<String>("startPhone") ?: ""
+                    val name = call.argument<String>("baseName") ?: ""
+                    val count = call.argument<Int>("count") ?: 0
+                    val batchId = call.argument<String>("batchId") ?: UUID.randomUUID().toString()
+                    if (!phone.matches(Regex("\\d{7,15}")) || name.length > 60 ||
+                        count !in 1..maxContactsPerRequest) {
+                        result.error("invalid_args", "Invalid contact generation arguments", null)
+                        return@setMethodCallHandler
                     }
-                    "openSupport" -> {
+                    if (executor.isShutdown) {
+                        result.error("unavailable", "Contact worker is unavailable", null)
+                        return@setMethodCallHandler
+                    }
+                    cancelRequested.set(false)
+                    executor.execute {
+                        val started = System.nanoTime()
+                        val stats = CreationStats()
+                        var errorMessage: String? = null
                         try {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/idofss")))
-                            result.success(true)
+                            insertGeneratedContacts(phone, name, count, batchId, stats, started)
                         } catch (e: Exception) {
-                            result.error("open_failed", e.message, null)
+                            errorMessage = e.message ?: "Contact provider error"
+                        }
+                        val elapsedMs = (System.nanoTime() - started) / 1_000_000.0
+                        val rate = if (elapsedMs > 0) stats.created * 1000.0 / elapsedMs else 0.0
+                        runOnUiThread {
+                            result.success(
+                                mapOf(
+                                    "requested" to count,
+                                    "created" to stats.created,
+                                    "skipped" to stats.skipped,
+                                    "failed" to stats.failed + (count - stats.processed - stats.failed).coerceAtLeast(0),
+                                    "processed" to stats.processed,
+                                    "elapsedMs" to elapsedMs.toLong(),
+                                    "rate" to rate,
+                                    "stopped" to cancelRequested.get(),
+                                    "error" to errorMessage
+                                )
+                            )
                         }
                     }
-                    else -> result.notImplemented()
                 }
+                "stopCreation" -> {
+                    cancelRequested.set(true)
+                    result.success(true)
+                }
+                "deleteCreated" -> {
+                    if (!hasPermission()) {
+                        result.error("permission", "Contacts permission is required", null)
+                        return@setMethodCallHandler
+                    }
+                    executor.execute {
+                        try {
+                            val count = deleteCreatedContacts()
+                            runOnUiThread { result.success(count) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("delete_failed", e.message, null) }
+                        }
+                    }
+                }
+                "openSupport" -> {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/idofss")))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("open_failed", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
             }
+        }
     }
+
+    private data class CreationStats(
+        var created: Int = 0,
+        var skipped: Int = 0,
+        var failed: Int = 0,
+        var processed: Int = 0
+    )
 
     private fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_CONTACTS) ==
@@ -132,12 +152,33 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun existingNumbers(): MutableSet<String> {
+        val numbers = HashSet<String>()
+        val projection = arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER)
+        contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val column = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            while (cursor.moveToNext()) {
+                val normalized = cursor.getString(column)?.filter { it.isDigit() }.orEmpty()
+                if (normalized.isNotEmpty()) numbers.add(normalized)
+            }
+        }
+        return numbers
+    }
+
     private fun insertGeneratedContacts(
         startPhone: String,
         baseName: String,
         count: Int,
-        batchId: String
-    ): Int {
+        batchId: String,
+        stats: CreationStats,
+        started: Long
+    ) {
         val first = startPhone.toLongOrNull()
             ?: throw IllegalArgumentException("Phone number is out of range")
         val max = "9".repeat(startPhone.length).toLong()
@@ -145,18 +186,29 @@ class MainActivity : FlutterActivity() {
             throw IllegalArgumentException("Generated phone number exceeds input length")
         }
 
-        var inserted = 0
-        val resolver = contentResolver
-
+        val seen = existingNumbers()
         for (start in 0 until count step contactsPerBatch) {
+            if (cancelRequested.get()) break
             val end = minOf(start + contactsPerBatch, count)
             val ops = ArrayList<ContentProviderOperation>((end - start) * 4)
+            val stagedNumbers = ArrayList<String>()
 
             for (index in start until end) {
                 val phone = (first + index).toString().padStart(startPhone.length, '0')
-                val displayName = if (index == 0) baseName else "$baseName$index"
-                val rawIndex = ops.size
+                val normalized = phone.filter { it.isDigit() }
+                if (seen.contains(normalized)) {
+                    stats.skipped++
+                    continue
+                }
 
+                val displayName = if (baseName.isBlank()) {
+                    "xArt Contact ${index + 1}"
+                } else if (index == 0) {
+                    baseName.trim()
+                } else {
+                    "${baseName.trim()} ${index + 1}"
+                }
+                val rawIndex = ops.size
                 ops.add(
                     ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
                         .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
@@ -166,53 +218,55 @@ class MainActivity : FlutterActivity() {
                 ops.add(
                     ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
                         .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                        .withValue(
-                            ContactsContract.Data.MIMETYPE,
-                            ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE
-                        )
-                        .withValue(
-                            ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME,
-                            displayName
-                        )
+                        .withValue(ContactsContract.Data.MIMETYPE,
+                            ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                        .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, displayName)
                         .build()
                 )
                 ops.add(
                     ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
                         .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                        .withValue(
-                            ContactsContract.Data.MIMETYPE,
-                            ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE
-                        )
-                        .withValue(
-                            ContactsContract.CommonDataKinds.Phone.NUMBER,
-                            phone
-                        )
-                        .withValue(
-                            ContactsContract.CommonDataKinds.Phone.TYPE,
-                            ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
-                        )
+                        .withValue(ContactsContract.Data.MIMETYPE,
+                            ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                        .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, phone)
+                        .withValue(ContactsContract.CommonDataKinds.Phone.TYPE,
+                            ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
                         .build()
                 )
                 ops.add(
                     ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
                         .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                        .withValue(
-                            ContactsContract.Data.MIMETYPE,
-                            ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE
-                        )
-                        .withValue(
-                            ContactsContract.CommonDataKinds.Note.NOTE,
-                            "xArtContacts:$batchId"
-                        )
+                        .withValue(ContactsContract.Data.MIMETYPE,
+                            ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
+                        .withValue(ContactsContract.CommonDataKinds.Note.NOTE, "xArtContacts:$batchId")
                         .build()
                 )
+                stagedNumbers.add(normalized)
             }
 
-            // Count only fully committed batches.
-            resolver.applyBatch(ContactsContract.AUTHORITY, ops)
-            inserted += (end - start)
+            if (ops.isNotEmpty()) {
+                try {
+                    contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+                    stats.created += stagedNumbers.size
+                    seen.addAll(stagedNumbers)
+                } catch (e: Exception) {
+                    stats.failed += stagedNumbers.size
+                    stats.processed += stagedNumbers.size
+                    throw e
+                }
+            }
+            stats.processed += (end - start) - stagedNumbers.size
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000.0
+            val rate = if (elapsedMs > 0) stats.created * 1000.0 / elapsedMs else 0.0
+            val snapshot = mapOf(
+                "created" to stats.created,
+                "skipped" to stats.skipped,
+                "failed" to stats.failed,
+                "processed" to stats.processed,
+                "rate" to rate
+            )
+            runOnUiThread { methodChannel?.invokeMethod("creationProgress", snapshot) }
         }
-        return inserted
     }
 
     private fun deleteCreatedContacts(): Int {
@@ -250,6 +304,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        cancelRequested.set(true)
         executor.shutdown()
         super.onDestroy()
     }
