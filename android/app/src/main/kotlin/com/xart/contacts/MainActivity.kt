@@ -23,7 +23,6 @@ class MainActivity : FlutterActivity() {
     private var permissionResult: MethodChannel.Result? = null
     private val permissionCode = 7401
     private val cancelRequested = AtomicBoolean(false)
-    private val maxContactsPerRequest = 500
     private val contactsPerBatch = 50
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -42,7 +41,7 @@ class MainActivity : FlutterActivity() {
                     val count = call.argument<Int>("count") ?: 0
                     val batchId = call.argument<String>("batchId") ?: UUID.randomUUID().toString()
                     if (!phone.matches(Regex("\\d{7,15}")) || name.length > 60 ||
-                        count !in 1..maxContactsPerRequest) {
+                        count < 1) {
                         result.error("invalid_args", "Invalid contact generation arguments", null)
                         return@setMethodCallHandler
                     }
@@ -188,9 +187,10 @@ class MainActivity : FlutterActivity() {
         }
 
         val seen = existingNumbers()
-        for (start in 0 until count step contactsPerBatch) {
+        var start = 0
+        while (start < count) {
             if (cancelRequested.get()) break
-            val end = minOf(start + contactsPerBatch, count)
+            val end = minOf(start.toLong() + contactsPerBatch, count.toLong()).toInt()
             val ops = ArrayList<ContentProviderOperation>((end - start) * 4)
             val stagedNumbers = ArrayList<String>()
 
@@ -267,6 +267,7 @@ class MainActivity : FlutterActivity() {
                 "rate" to rate
             )
             runOnUiThread { methodChannel?.invokeMethod("creationProgress", snapshot) }
+            start = end
         }
     }
 

@@ -80,7 +80,6 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   static const _blue = Color(0xFF55B9FF);
-  static const _maxCount = 500;
 
   final _phone = TextEditingController();
   final _name = TextEditingController();
@@ -156,8 +155,8 @@ class _HomePageState extends State<HomePage> {
       _notify('نام پایه حداکثر می‌تواند ۶۰ نویسه باشد.');
       return;
     }
-    if (count == null || count < 1 || count > _maxCount) {
-      _notify('تعداد باید بین ۱ تا $_maxCount باشد.');
+    if (count == null || count < 1) {
+      _notify('تعداد باید حداقل ۱ باشد.');
       return;
     }
     final start = int.parse(phone);
@@ -416,7 +415,7 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 15),
           _field('نام پایه (اختیاری)', _name, hint: 'خالی بگذارید تا نام خودکار ساخته شود'),
           const SizedBox(height: 15),
-          _field('تعداد مخاطبین (حداکثر $_maxCount)', _count, type: TextInputType.number),
+          _field('تعداد مخاطبین', _count, type: TextInputType.number),
           const SizedBox(height: 18),
           Container(
             padding: const EdgeInsets.all(16),
