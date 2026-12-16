@@ -68,8 +68,9 @@ class MainActivity : FlutterActivity() {
                                     "requested" to count,
                                     "created" to stats.created,
                                     "skipped" to stats.skipped,
-                                    "failed" to stats.failed + (count - stats.processed - stats.failed).coerceAtLeast(0),
+                                    "failed" to stats.failed,
                                     "processed" to stats.processed,
+                                    "remaining" to (count - stats.processed).coerceAtLeast(0),
                                     "elapsedMs" to elapsedMs.toLong(),
                                     "rate" to rate,
                                     "stopped" to cancelRequested.get(),
@@ -251,11 +252,11 @@ class MainActivity : FlutterActivity() {
                     seen.addAll(stagedNumbers)
                 } catch (e: Exception) {
                     stats.failed += stagedNumbers.size
-                    stats.processed += stagedNumbers.size
+                    stats.processed += (end - start)
                     throw e
                 }
             }
-            stats.processed += (end - start) - stagedNumbers.size
+            stats.processed += (end - start)
             val elapsedMs = (System.nanoTime() - started) / 1_000_000.0
             val rate = if (elapsedMs > 0) stats.created * 1000.0 / elapsedMs else 0.0
             val snapshot = mapOf(

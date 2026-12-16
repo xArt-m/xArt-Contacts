@@ -5,6 +5,24 @@ plugins {
 }
 
 android {
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("XART_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("XART_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("XART_KEY_ALIAS")
+                keyPassword = System.getenv("XART_KEY_PASSWORD")
+            } else {
+                // CI creates this debug keystore as an installable fallback.
+                storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     namespace = "com.xart.contacts"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -24,6 +42,12 @@ android {
 
     kotlinOptions {
         jvmTarget = JavaVersion.VERSION_17.toString()
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 }
 

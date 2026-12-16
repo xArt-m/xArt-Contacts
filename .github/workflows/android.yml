@@ -41,6 +41,26 @@ jobs:
           cp /tmp/xart_scaffold/android/gradle/wrapper/gradle-wrapper.properties android/gradle/wrapper/
           chmod +x android/gradlew
 
+      - name: Prepare release signing
+        env:
+          XART_KEYSTORE_BASE64: ${{ secrets.XART_KEYSTORE_BASE64 }}
+          XART_KEYSTORE_PASSWORD: ${{ secrets.XART_KEYSTORE_PASSWORD }}
+          XART_KEY_ALIAS: ${{ secrets.XART_KEY_ALIAS }}
+          XART_KEY_PASSWORD: ${{ secrets.XART_KEY_PASSWORD }}
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ -n "$XART_KEYSTORE_BASE64" ]; then
+            echo "$XART_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/xart-release.jks"
+            echo "XART_KEYSTORE_PATH=$HOME/.android/xart-release.jks" >> "$GITHUB_ENV"
+            echo "XART_KEYSTORE_PASSWORD=$XART_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "XART_KEY_ALIAS=$XART_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "XART_KEY_PASSWORD=$XART_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          fi
+
       - name: Install dependencies
         run: flutter pub get
 
