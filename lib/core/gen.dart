@@ -1,6 +1,7 @@
 /// Pure helpers (also unit-tested): validation, naming and phone preview for generated contacts.
-const int kMaxPerRun = 500;
-const int kMaxRange = 5000;
+const int kMaxPerRun = 100000;
+const int kMaxRange = 100000;
+const int kDefaultCount = 10000;
 
 final RegExp _phoneRe = RegExp(r'^\d{7,15}$');
 

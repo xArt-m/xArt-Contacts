@@ -23,9 +23,33 @@ class Bridge {
 
   static Future<bool> permissions() async => await _ch.invokeMethod<bool>('requestPermissions') ?? false;
 
-  static Future<OpResult> create({required String phone, required String name, required int count, required String batchId}) async {
-    final r = await _ch.invokeMapMethod<String, dynamic>('createContacts', {'startPhone': phone, 'baseName': name, 'count': count, 'batchId': batchId});
+  static Future<OpResult> create({required String phone, required String name, required int count, required String batchId, bool allowDuplicates = false}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('createContacts', {'startPhone': phone, 'baseName': name, 'count': count, 'batchId': batchId, 'allowDuplicates': allowDuplicates});
     return OpResult(r ?? <String, dynamic>{});
+  }
+
+  /// How many of the numbers start..start+count-1 already exist on the device (+ up to 5 samples).
+  static Future<({int duplicates, List<String> samples})> previewCreate(String phone, int count) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('previewCreate', {'startPhone': phone, 'count': count});
+    final s = (r?['samples'] as List?)?.map((e) => '$e').toList() ?? <String>[];
+    return (duplicates: (r?['duplicates'] as num?)?.toInt() ?? 0, samples: s);
+  }
+
+  /// Numbers created by this app that are still on the device.
+  static Future<({int total, List<({String number, String name})> items})> listCreated() async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('listCreated');
+    final raw = (r?['items'] as List?) ?? const [];
+    final items = <({String number, String name})>[];
+    for (final e in raw) {
+      if (e is Map) items.add((number: '${e['n'] ?? ''}', name: '${e['d'] ?? ''}'));
+    }
+    return (total: (r?['total'] as num?)?.toInt() ?? items.length, items: items);
+  }
+
+  static Future<void> openAppSettings() async {
+    try {
+      await _ch.invokeMethod('openAppSettings');
+    } catch (_) {}
   }
 
   static Future<void> stop() async => _ch.invokeMethod<bool>('stopCreation');

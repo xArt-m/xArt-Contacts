@@ -32,7 +32,7 @@ class AppState extends ChangeNotifier {
   bool lite = false;
   bool haptics = true;
   bool confirmCreate = true;
-  String lastPhone = '', lastName = '', lastCount = '100';
+  String lastPhone = '', lastName = '', lastCount = '10000';
   bool booted = false;
 
   Future<void> boot() async {
@@ -45,7 +45,7 @@ class AppState extends ChangeNotifier {
     confirmCreate = p.getBool('confirmCreate') ?? true;
     lastPhone = p.getString('lastPhone') ?? '';
     lastName = p.getString('lastName') ?? '';
-    lastCount = p.getString('lastCount') ?? '100';
+    lastCount = p.getString('lastCount') ?? '10000';
     L10n.lang = lang;
     langN.value = lang;
     GlassCfg.level.value = glass;
@@ -132,12 +132,12 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ operations
-  Future<void> runCreate(String phone, String name, int count) async {
+  Future<void> runCreate(String phone, String name, int count, {bool allowDuplicates = false}) async {
     if (op.value.running) return;
     op.value = OpState(kind: OpKind.create, phase: OpPhase.running, total: count);
     try {
       if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
-      final r = await Bridge.create(phone: phone, name: name, count: count, batchId: 'xart_${DateTime.now().microsecondsSinceEpoch}');
+      final r = await Bridge.create(phone: phone, name: name, count: count, batchId: 'xart_${DateTime.now().microsecondsSinceEpoch}', allowDuplicates: allowDuplicates);
       op.value = op.value.copy(
         phase: r.error != null ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done),
         created: r.i('created'), skipped: r.i('skipped'), failed: r.i('failed'), processed: r.i('processed'), rate: r.d('rate'), message: r.error ?? '',
@@ -159,7 +159,7 @@ class AppState extends ChangeNotifier {
       final r = phone == null ? await Bridge.deleteCreated() : await Bridge.deleteRange(phone, count);
       op.value = op.value.copy(
         phase: r.error != null ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done),
-        deleted: r.i('deleted'), failed: r.i('remaining'), processed: r.i('requested'), total: r.i('requested'), rate: r.d('rate'), message: r.error ?? '',
+        deleted: r.i('deleted'), failed: r.i('remaining'), processed: r.i('requested'), total: r.i('requested'), rate: r.d('rate'), message: r.error ?? ((r.m['method'] as String?) ?? ''),
       );
       buzz(true);
     } on PlatformException catch (e) {

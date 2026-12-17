@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../core/bridge.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
@@ -158,6 +159,7 @@ class _OpCapsuleState extends State<OpCapsule> {
                 ),
               ),
               if (err && o.message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(o.message == 'perm' ? 'perm_denied'.tr : o.message, style: const TextStyle(color: C.err, fontSize: 12))),
+              if (err && o.message.startsWith('blocked')) ...[const SizedBox(height: 10), GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings)],
               if (o.running) ...[const SizedBox(height: 12), GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: app.stop)],
               if (done || stopped || err) Padding(padding: const EdgeInsets.only(top: 6), child: Align(alignment: AlignmentDirectional.centerEnd, child: Pressable(onTap: () => setState(() => panel = ''), child: Text('close'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w700))))),
             ]),

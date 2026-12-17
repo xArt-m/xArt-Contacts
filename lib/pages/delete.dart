@@ -140,6 +140,19 @@ class _DeletePageState extends State<DeletePage> {
                 const SizedBox(width: 10),
                 StatTile(label: 'remaining'.tr, value: o.failed, color: o.failed > 0 ? C.warn : C.cyan),
               ]),
+              if (o.message.isNotEmpty && o.phase != OpPhase.error) Padding(padding: const EdgeInsets.only(top: 8), child: Directionality(textDirection: TextDirection.ltr, child: Text('${'method'.tr}: ${o.message}', style: const TextStyle(color: C.text2, fontSize: 11.5)))),
+              if (o.failed > 0 || o.phase == OpPhase.error) ...[
+                const SizedBox(height: 12),
+                Glass(
+                  tint: C.warn,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Text('blocked_hint'.tr, style: const TextStyle(height: 1.6, fontSize: 12.5)),
+                    if (o.message.startsWith('blocked')) Padding(padding: const EdgeInsets.only(top: 6), child: Directionality(textDirection: TextDirection.ltr, child: Text(o.message, style: const TextStyle(color: C.text2, fontSize: 11)))),
+                    const SizedBox(height: 10),
+                    GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings),
+                  ]),
+                ),
+              ],
             ],
           ],
         );
