@@ -1,34 +1,24 @@
-# xArt Contacts 3.0.1
+# xArt Contacts 4.0.0
 
-Offline Android contact utility.
+ساخت و حذف **سریع** مخاطب، کاملاً آفلاین (بدون مجوز اینترنت). رابط Liquid Glass هم‌خانوادهٔ سایر اپ‌های xArt.
+Package: `com.xart.contacts` — نام: `xArt Contacts` — خروجی Actions: `xart-contacts-v4.0.0`
+(امضا و package مثل نسخهٔ قبل است؛ روی 3.0.1 نصب می‌شود.)
 
-## Build
-GitHub Actions workflow: `.github/workflows/android.yml`.
-The workflow pins Flutter 3.29.3 to remain compatible with the project's existing
-Android Gradle Plugin 8.7.3 setup.
+## چه چیزی عوض شد
+- **ساخت سریع‌تر:** ۱۲۰ مخاطب در هر applyBatch، غیرفعال‌کردن aggregation (بدون تطبیق‌دادن هر مخاطب با بقیه)، حذف ردیف Note اضافه (علامت‌گذاری با `RawContacts.SOURCE_ID` و ثبت شناسه‌های ساخته‌شده)، تشخیص تکراری با ۱۰ رقم آخر (0930… = +98930…)
+- **حذف واقعی و سریع:** حذف با شناسه‌های دقیق، ۴۰۰ شناسه در هر دستور و ۶ دستور در هر تراکنش؛ بعد از حذف وضعیت واقعاً بررسی می‌شود (حذف‌شده/باقی‌مانده)؛ مخاطبین نسخه‌های قبلی (علامت Note) هم پیدا و حذف می‌شوند
+- **حذف بر اساس بازهٔ شماره** (برای مخاطبین قدیمی بدون علامت): اول «بررسی» (تعداد)، بعد حذف با تأیید
+- شمارندهٔ زندهٔ «مخاطبین xArt روی دستگاه»، پیشرفت زنده (تعداد/سرعت) و دکمهٔ توقف در کپسول بالا
+- ظاهر: ۷ تم، شفافیت ۰–۱۰۰٪، حالت سبک، اسپلش «xArt → Art Contacts»، لوگوی سیاه‌وسفید مخصوص مخاطبین
+- پشتیبانی: `@idofss`
 
-## Android compatibility retained
-- `minSdk = 23`
-- `targetSdk = 35` (Android 15)
-- Android Gradle Plugin `8.7.3`
-- Kotlin Gradle plugin `2.1.0`
-- Java 17
+## ساختار
+`android/.../MainActivity.kt` (موتور بومی) · `lib/core/` (state, bridge, gen, theme, i18n) · `lib/ui/` (capsule, dock, splash) · `lib/pages/` (create, delete, settings) · `tools/make_icon.py`
 
-These Android compatibility versions are intentionally unchanged.
+## بیلد
+Push به `main` ← Actions ← artifact `xart-contacts-v4.0.0`. Secrets امضا (`XART_KEYSTORE_*`) مثل قبل.
 
-## Release signing
-The workflow creates an installable CI-signed APK when no signing secrets are configured.
-For stable updates over an already-installed signed build, configure the same persistent
-keystore as GitHub Actions secrets:
-`XART_KEYSTORE_BASE64`, `XART_KEYSTORE_PASSWORD`, `XART_KEY_ALIAS`, `XART_KEY_PASSWORD`.
-A newly generated CI fallback key is not stable between workflow runs and cannot update
-an APK signed by a different key.
-
-## Contact handling
-- Sequential contact generation, maximum 500 per operation.
-- Existing phone numbers are checked and skipped.
-- Progress, created, duplicate, failed, and remaining counts are reported separately.
-- Cancellation is checked between batches.
-- Deletion targets only raw contacts carrying the app's `xArtContacts:` marker.
-
-Use only phone numbers you own or are authorized to save.
+## صادقانه
+- کد Kotlin/Dart اینجا کامپایل و روی گوشی اجرا نشد؛ اگر بیلد/اجرا خطا داد، لاگ را بفرستید.
+- سرعت واقعی به ROM و تعداد مخاطبین موجود بستگی دارد؛ سقف هر ساخت ۵۰۰ و هر حذف بازه‌ای ۵۰۰۰ است (در `gen.dart` و `MainActivity.kt`).
+- فقط برای شماره‌هایی استفاده کنید که اجازهٔ ذخیره‌شان را دارید.
