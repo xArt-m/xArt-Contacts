@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xart_contacts/core/gen.dart';
+import 'package:xart_contacts/core/state.dart';
 
 void main() {
   test('validPhone accepts 7-15 digits only', () {
@@ -25,5 +26,16 @@ void main() {
     expect(nameAt('Ali', 0), 'Ali');
     expect(nameAt('Ali', 2), 'Ali 3');
     expect(nameAt('', 0), 'xArt Contact 1');
+  });
+
+  test('operation history record survives JSON round-trip', () {
+    const original = OperationRecord(id: 'a1', kind: 'create', startedAt: '2026-12-21T10:00:00.000Z', from: '09120000000', to: '09120000002', name: 'Test', status: 'done', requested: 3, completed: 2, skipped: 1);
+    final copy = OperationRecord.fromJson(original.toJson());
+    expect(copy.id, original.id);
+    expect(copy.kind, original.kind);
+    expect(copy.from, original.from);
+    expect(copy.to, original.to);
+    expect(copy.completed, 2);
+    expect(copy.skipped, 1);
   });
 }

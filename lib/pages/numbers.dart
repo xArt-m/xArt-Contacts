@@ -18,6 +18,8 @@ class _NumbersPageState extends State<NumbersPage> {
   List<({String number, String name})> all = const [];
   int total = 0;
   bool loading = true;
+  bool loadingMore = false;
+  bool hasMore = false;
   String? error;
 
   @override
@@ -42,11 +44,30 @@ class _NumbersPageState extends State<NumbersPage> {
       final r = await Bridge.listCreated();
       all = r.items;
       total = r.total;
+      hasMore = all.length < total;
       app.deviceCount.value = r.total;
     } catch (_) {
       error = 'perm_denied'.tr;
     }
     if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> _loadMore() async {
+    if (loadingMore || loading || !hasMore) return;
+    setState(() => loadingMore = true);
+    try {
+      final r = await Bridge.listCreated(offset: all.length);
+      if (!mounted) return;
+      setState(() {
+        all = [...all, ...r.items];
+        total = r.total;
+        hasMore = all.length < total;
+      });
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('perm_denied'.tr)));
+    } finally {
+      if (mounted) setState(() => loadingMore = false);
+    }
   }
 
   List<({String number, String name})> get _rows {
@@ -76,7 +97,7 @@ class _NumbersPageState extends State<NumbersPage> {
                       : () async {
                           await Clipboard.setData(ClipboardData(text: rows.map((e) => e.number).join('\n')));
                           app.buzz(true);
-                          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('copied_all'.tr)));
+                          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('copied_visible'.tr)));
                         },
                   icon: Icon(Icons.copy_all_rounded, color: C.cyan),
                 ),
@@ -87,7 +108,7 @@ class _NumbersPageState extends State<NumbersPage> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 TextField(controller: _q, onChanged: (_) => setState(() {}), decoration: InputDecoration(hintText: 'search'.tr, prefixIcon: const Icon(Icons.search_rounded))),
                 const SizedBox(height: 8),
-                Text('${'total'.tr}: $total${rows.length != all.length ? '   •   ${'shown'.tr}: ${rows.length}' : ''}${total > all.length ? '   •   ${'list_capped'.trf([all.length])}' : ''}', style: const TextStyle(color: C.text2, fontSize: 12.5)),
+                Text('${'total'.tr}: $total${rows.length != all.length ? '   •   ${'shown'.tr}: ${rows.length}' : ''}${total > all.length ? '   •   ${'numbers_loaded'.trf([all.length, total])}' : ''}', style: const TextStyle(color: C.text2, fontSize: 12.5)),
               ]),
             ),
             Expanded(
@@ -95,13 +116,22 @@ class _NumbersPageState extends State<NumbersPage> {
                   ? Center(child: CircularProgressIndicator(color: C.cyan))
                   : error != null
                       ? Padding(padding: const EdgeInsets.all(18), child: Text(error!, style: const TextStyle(color: C.err)))
-                      : rows.isEmpty
+                      : (rows.isEmpty && !hasMore)
                           ? Center(child: Text('numbers_empty'.tr, style: const TextStyle(color: C.text2)))
                           : ListView.builder(
                               padding: const EdgeInsets.fromLTRB(18, 0, 18, 30),
-                              itemCount: rows.length,
+                              itemCount: rows.length + (hasMore ? 1 : 0),
                               itemExtent: 58,
                               itemBuilder: (context, i) {
+                                if (i == rows.length) {
+                                  return Center(
+                                    child: TextButton.icon(
+                                      onPressed: loadingMore ? null : _loadMore,
+                                      icon: loadingMore ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: C.cyan)) : Icon(Icons.expand_more_rounded, color: C.cyan),
+                                      label: Text('load_more'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w700)),
+                                    ),
+                                  );
+                                }
                                 final e = rows[i];
                                 return Pressable(
                                   onTap: () async {

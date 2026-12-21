@@ -36,8 +36,8 @@ class Bridge {
   }
 
   /// Numbers created by this app that are still on the device.
-  static Future<({int total, List<({String number, String name})> items})> listCreated() async {
-    final r = await _ch.invokeMapMethod<String, dynamic>('listCreated');
+  static Future<({int total, List<({String number, String name})> items})> listCreated({int offset = 0, int limit = 1000}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('listCreated', {'offset': offset, 'limit': limit});
     final raw = (r?['items'] as List?) ?? const [];
     final items = <({String number, String name})>[];
     for (final e in raw) {

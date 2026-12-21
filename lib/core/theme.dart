@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'i18n.dart';
 
 // ====================================================================== themes
 class AppTheme {
@@ -260,26 +261,27 @@ class FrostBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<double>(
         valueListenable: GlassCfg.level,
-        builder: (context, _, __) {
-          final s = GlassCfg.surface;
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(radius),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-              child: CustomPaint(
-                foregroundPainter: GlassRimPainter(radius, accent: accent ?? C.cyan),
-                child: Container(
-                  padding: padding,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(radius),
-                    gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.o(0.03 + 0.10 * s), Color.lerp(C.bg, Colors.black, 0.3)!.o(0.10 + 0.80 * s)]),
-                  ),
-                  child: child,
+        builder: (context, _, __) => ValueListenableBuilder<bool>(
+          valueListenable: GlassCfg.lite,
+          builder: (context, lite, ___) {
+            final s = GlassCfg.surface;
+            final surface = CustomPaint(
+              foregroundPainter: GlassRimPainter(radius, accent: accent ?? C.cyan),
+              child: Container(
+                padding: padding,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.o(0.055 + 0.12 * s), Color.lerp(C.bg, Colors.black, 0.3)!.o(0.12 + 0.76 * s)]),
                 ),
+                child: child,
               ),
-            ),
-          );
-        },
+            );
+            return ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: lite ? surface : BackdropFilter(filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur), child: surface),
+            );
+          },
+        ),
       );
 }
 
@@ -441,12 +443,22 @@ class PageScaffold extends StatelessWidget {
       cacheExtent: 600,
       padding: EdgeInsets.fromLTRB(18, MediaQuery.of(context).padding.top + 52, 18, 140),
       children: [
-        SizedBox(height: 40, child: Row(children: [const BrandMark(), const Spacer(), if (action != null) action!])),
-        const SizedBox(height: 14),
-        Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-        if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 12.5))),
-        const SizedBox(height: 14),
-        for (var i = 0; i < children.length; i++) FadeSlideIn(key: ValueKey('ps$i'), delay: Duration(milliseconds: 40 * (i > 6 ? 6 : i)), child: children[i]),
+        GlassLite(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          radius: 24,
+          child: Row(children: [const BrandMark(), const Spacer(), Pill('cap_label'.tr, icon: Icons.bolt_rounded), if (action != null) ...[const SizedBox(width: 8), action!]]),
+        ),
+        const SizedBox(height: 18),
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Container(width: 4, height: 40, decoration: BoxDecoration(borderRadius: BorderRadius.circular(4), gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.cyan, C.blue]))),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ShaderMask(shaderCallback: (r) => LinearGradient(colors: [Colors.white, C.cyan.o(0.9)]).createShader(r), child: Text(title, style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w900, letterSpacing: -0.4, color: Colors.white))),
+            if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 12.5))),
+          ])),
+        ]),
+        const SizedBox(height: 18),
+        for (var i = 0; i < children.length; i++) FadeSlideIn(key: ValueKey('ps$i'), delay: Duration(milliseconds: 55 * (i > 7 ? 7 : i)), child: children[i]),
       ],
     );
     if (onRefresh == null) return list;

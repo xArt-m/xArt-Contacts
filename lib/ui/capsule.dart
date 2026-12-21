@@ -87,9 +87,11 @@ class _OpCapsuleState extends State<OpCapsule> {
                   setState(() => panel = 'op');
                 }
               },
-              child: SizedBox(
-                width: 188,
-                height: 42,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 320),
+                curve: Curves.easeOutBack,
+                width: o.running ? 236 : 196,
+                height: 46,
                 child: FrostBox(
                   radius: 21,
                   accent: col,
@@ -98,7 +100,12 @@ class _OpCapsuleState extends State<OpCapsule> {
                     const SizedBox(width: 7),
                     Text(n < 0 ? '—' : '$n', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900)),
                     const SizedBox(width: 6),
-                    Flexible(child: Text('cap_label'.tr, style: const TextStyle(fontSize: 11, color: C.text2), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    Flexible(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: Text(o.running ? (o.kind == OpKind.create ? 'creating'.tr : 'deleting'.tr) : 'cap_label'.tr, key: ValueKey(o.running ? o.kind : 'idle'), style: const TextStyle(fontSize: 11, color: C.text2, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
                     const SizedBox(width: 8),
                     SizedBox(width: 12, height: 12, child: o.running ? CircularProgressIndicator(strokeWidth: 2, color: col) : DecoratedBox(decoration: BoxDecoration(shape: BoxShape.circle, color: col, boxShadow: [BoxShadow(color: col.o(0.7), blurRadius: 8)]))),
                   ]),

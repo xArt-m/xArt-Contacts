@@ -39,6 +39,8 @@ class MainActivity : FlutterActivity() {
     private val deleteStatementsPerBatch = 6
     private val markerPrefix = "xArtContacts:"
     private val idsFile by lazy { File(filesDir, "created_raw_ids.txt") }
+    // Page requests reuse one sorted snapshot; invalidate it after writes/deletes or a fresh first-page request.
+    private var createdRowsCache: List<Pair<String, String>>? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -68,7 +70,10 @@ class MainActivity : FlutterActivity() {
                 }
                 "listCreated" -> {
                     if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
-                    runJob(result) { listCreated() }
+                    val offset = call.argument<Int>("offset") ?: 0
+                    val limit = call.argument<Int>("limit") ?: 1000
+                    if (offset < 0 || limit !in 1..5000) { result.error("invalid_args", "Invalid list page", null); return@setMethodCallHandler }
+                    runJob(result) { listCreated(offset, limit) }
                 }
                 "openAppSettings" -> {
                     try {
@@ -138,11 +143,7 @@ class MainActivity : FlutterActivity() {
     }
 
     // ------------------------------------------------------------------ helpers
-    /** Comparable key of a phone number: last 10 digits (so 0930... equals +98930...). */
-    private fun numberKey(raw: String): String {
-        val d = raw.filter { it.isDigit() }
-        return if (d.length > 10) d.takeLast(10) else d
-    }
+    private fun numberKey(raw: String): String = PhoneNumberKey.normalize(raw)
 
     private fun existingKeys(): HashSet<String> {
         val keys = HashSet<String>()
@@ -220,6 +221,8 @@ class MainActivity : FlutterActivity() {
 
     // ------------------------------------------------------------------ create
     private fun createJob(startPhone: String, baseName: String, count: Int, batchId: String, allowDuplicates: Boolean): Map<String, Any?> {
+        data class ContactInput(val phone: String, val name: String, val key: String)
+
         val started = System.nanoTime()
         var created = 0; var skipped = 0; var failed = 0; var processed = 0
         var error: String? = null
@@ -232,78 +235,71 @@ class MainActivity : FlutterActivity() {
         var useNote = false
         var markerChecked = false
 
+        fun insertGroup(items: List<ContactInput>) {
+            if (items.isEmpty()) return
+            val ops = ArrayList<ContentProviderOperation>(items.size * 4)
+            val rawIndexes = ArrayList<Int>(items.size)
+            for (item in items) {
+                val rawIndex = ops.size
+                rawIndexes.add(rawIndex)
+                ops.add(ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                    .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+                    .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+                    .withValue(ContactsContract.RawContacts.AGGREGATION_MODE, ContactsContract.RawContacts.AGGREGATION_MODE_DISABLED)
+                    .withValue(ContactsContract.RawContacts.SOURCE_ID, marker).build())
+                ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+                    .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                    .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, item.name).build())
+                ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+                    .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                    .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, item.phone)
+                    .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE).build())
+                if (useNote) ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+                    .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
+                    .withValue(ContactsContract.CommonDataKinds.Note.NOTE, marker).build())
+            }
+            try {
+                val results = contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+                appendIds(rawIndexes.mapNotNull { results.getOrNull(it)?.uri?.lastPathSegment?.toLongOrNull() })
+                createdRowsCache = null
+                created += items.size
+                seen.addAll(items.map { it.key })
+                if (!markerChecked) {
+                    markerChecked = true
+                    var found = 0
+                    contentResolver.query(ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
+                        "${ContactsContract.RawContacts.SOURCE_ID}=?", arrayOf(marker), null)?.use { found = it.count }
+                    if (found == 0) useNote = true
+                }
+            } catch (e: Exception) {
+                if (items.size > 1) {
+                    // Some OEM providers reject large transactions. Split and retry with fresh back-reference indices.
+                    val middle = items.size / 2
+                    insertGroup(items.subList(0, middle))
+                    insertGroup(items.subList(middle, items.size))
+                } else {
+                    failed++
+                    error = e.message ?: "Contact provider error"
+                }
+            }
+        }
+
         var start = 0
         while (start < count) {
             if (cancelRequested.get()) break
             val end = minOf(start + contactsPerBatch, count)
-            val ops = ArrayList<ContentProviderOperation>((end - start) * 4)
-            val rawIndexes = ArrayList<Int>()
-            val keys = ArrayList<String>()
+            val batch = ArrayList<ContactInput>(end - start)
             for (index in start until end) {
                 val phone = (first + index).toString().padStart(startPhone.length, '0')
                 val key = numberKey(phone)
                 if (!allowDuplicates && seen.contains(key)) { skipped++; continue }
                 val name = if (baseName.isBlank()) "xArt Contact ${index + 1}" else if (index == 0) baseName.trim() else "${baseName.trim()} ${index + 1}"
-                val rawIndex = ops.size
-                rawIndexes.add(rawIndex)
-                ops.add(
-                    ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
-                        .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
-                        .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
-                        .withValue(ContactsContract.RawContacts.AGGREGATION_MODE, ContactsContract.RawContacts.AGGREGATION_MODE_DISABLED)
-                        .withValue(ContactsContract.RawContacts.SOURCE_ID, marker)
-                        .build()
-                )
-                ops.add(
-                    ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                        .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
-                        .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
-                        .build()
-                )
-                ops.add(
-                    ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                        .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
-                        .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, phone)
-                        .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
-                        .build()
-                )
-                if (useNote) {
-                    ops.add(
-                        ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                            .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                            .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
-                            .withValue(ContactsContract.CommonDataKinds.Note.NOTE, marker)
-                            .build()
-                    )
-                }
-                keys.add(key)
+                batch.add(ContactInput(phone, name, key))
             }
-
-            if (ops.isNotEmpty()) {
-                try {
-                    val results = contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-                    appendIds(rawIndexes.mapNotNull { results.getOrNull(it)?.uri?.lastPathSegment?.toLongOrNull() })
-                    created += keys.size
-                    seen.addAll(keys)
-                    if (!markerChecked) {
-                        // Some ROMs drop SOURCE_ID: verify once and fall back to a Note marker for the rest.
-                        markerChecked = true
-                        var found = 0
-                        contentResolver.query(
-                            ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
-                            "${ContactsContract.RawContacts.SOURCE_ID}=?", arrayOf(marker), null
-                        )?.use { found = it.count }
-                        if (found == 0) useNote = true
-                    }
-                } catch (e: Exception) {
-                    failed += keys.size
-                    error = e.message ?: "Contact provider error"
-                    processed += (end - start)
-                    break
-                }
-            }
+            insertGroup(batch)
             processed += (end - start)
             val elapsedMs = (System.nanoTime() - started) / 1_000_000.0
             progress("creationProgress", mapOf("created" to created, "skipped" to skipped, "failed" to failed, "processed" to processed, "rate" to if (elapsedMs > 0) created * 1000.0 / elapsedMs else 0.0))
@@ -335,24 +331,28 @@ class MainActivity : FlutterActivity() {
         return mapOf("requested" to count, "duplicates" to dup, "samples" to samples)
     }
 
-    private fun listCreated(): Map<String, Any?> {
-        val ids = collectCreatedIds()
-        val rows = ArrayList<Pair<String, String>>()
-        if (ids.isNotEmpty()) {
-            contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Phone.RAW_CONTACT_ID, ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
-                null, null, null
-            )?.use { c ->
-                while (c.moveToNext()) {
-                    if (ids.contains(c.getLong(0))) rows.add(Pair(c.getString(1) ?: "", c.getString(2) ?: ""))
+    private fun listCreated(offset: Int, pageSize: Int): Map<String, Any?> {
+        if (offset == 0) createdRowsCache = null
+        var rows = createdRowsCache
+        if (rows == null) {
+            val ids = collectCreatedIds()
+            val loaded = ArrayList<Pair<String, String>>()
+            if (ids.isNotEmpty()) {
+                contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Phone.RAW_CONTACT_ID, ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
+                    null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) if (ids.contains(c.getLong(0))) loaded.add(Pair(c.getString(1) ?: "", c.getString(2) ?: ""))
                 }
             }
+            loaded.sortBy { it.first }
+            rows = loaded
+            createdRowsCache = rows
         }
-        rows.sortBy { it.first }
-        val limit = 30000
-        val items = rows.take(limit).map { mapOf("n" to it.first, "d" to it.second) }
-        return mapOf("total" to ids.size, "items" to items)
+        val snapshot = rows ?: emptyList()
+        val items = snapshot.drop(offset).take(pageSize).map { mapOf("n" to it.first, "d" to it.second) }
+        return mapOf("total" to snapshot.size, "items" to items)
     }
 
     // ------------------------------------------------------------------ delete
@@ -397,6 +397,19 @@ class MainActivity : FlutterActivity() {
             return out.toList()
         }
 
+        /** Only allow aggregate deletion when every raw contact in it is an explicit target. */
+        fun safeContactIdsOf(rawIds: List<Long>): List<Long> {
+            val candidates = contactIdsOf(rawIds)
+            if (candidates.isEmpty()) return emptyList()
+            val liveMembers = ArrayList<Pair<Long, Long>>()
+            candidates.chunked(500).forEach { chunk ->
+                contentResolver.query(raw, arrayOf(ContactsContract.RawContacts._ID, ContactsContract.RawContacts.CONTACT_ID), "${ContactsContract.RawContacts.CONTACT_ID} IN (${chunk.joinToString(",")}) AND ${ContactsContract.RawContacts.DELETED}=0", null, null)?.use { c ->
+                    while (c.moveToNext()) liveMembers.add(Pair(c.getLong(0), c.getLong(1)))
+                } ?: return emptyList()
+            }
+            return ContactSafety.safeAggregateIds(rawIds.toSet(), candidates, liveMembers)
+        }
+
         fun report(done: Int) {
             val elapsed = (System.nanoTime() - started) / 1_000_000.0
             progress("deleteProgress", mapOf("done" to done, "total" to total, "rate" to if (elapsed > 0) done * 1000.0 / elapsed else 0.0))
@@ -408,23 +421,31 @@ class MainActivity : FlutterActivity() {
             val before = pending.size
             val goneBefore = total - pending.size
             var goneInStage = 0
+            val survivors = ArrayList<Long>()
             val groupsOfIds = pending.chunked(deleteIdsPerStatement * deleteStatementsPerBatch)
-            for (batch in groupsOfIds) {
-                if (cancelRequested.get()) break
+            for ((batchIndex, batch) in groupsOfIds.withIndex()) {
+                if (cancelRequested.get()) {
+                    survivors.addAll(groupsOfIds.drop(batchIndex).flatten())
+                    break
+                }
                 when (stage) {
                     "selection+sync" -> runBatch(selectionOps(rawSync, ContactsContract.RawContacts._ID, batch.chunked(deleteIdsPerStatement)))
                     "selection" -> runBatch(selectionOps(raw, ContactsContract.RawContacts._ID, batch.chunked(deleteIdsPerStatement)))
                     "per-id+sync" -> batch.chunked(deleteIdsPerStatement).forEach { runBatch(perIdOps(rawSync, it)) }
                     "per-id" -> batch.chunked(deleteIdsPerStatement).forEach { runBatch(perIdOps(raw, it)) }
                     else -> {
-                        val cids = contactIdsOf(batch)
+                        // Never delete an aggregate that also contains raw contacts outside this explicit target set.
+                        val cids = safeContactIdsOf(batch)
                         if (cids.isNotEmpty()) runBatch(selectionOps(contactsUri, ContactsContract.Contacts._ID, cids.chunked(deleteIdsPerStatement)))
                     }
                 }
-                goneInStage += batch.size - aliveRawIds(batch).size
+                val alive = aliveRawIds(batch)
+                survivors.addAll(alive)
+                goneInStage += batch.size - alive.size
                 report(goneBefore + goneInStage)
             }
-            pending = aliveRawIds(pending)
+            // The per-batch verification above already gives the exact survivors; avoid rescanning the whole stage.
+            pending = survivors
             val removed = before - pending.size
             if (removed > 0) { used.add("$stage:$removed"); error = null }
             report(total - pending.size)
@@ -434,6 +455,7 @@ class MainActivity : FlutterActivity() {
         val deleted = total - stillAlive.size
         val rec = readIds()
         if (rec.isNotEmpty()) writeIds(if (clearRecorded) rec.filter { stillAlive.contains(it) } else rec.filter { stillAlive.contains(it) || !ids.contains(it) })
+        if (deleted > 0) createdRowsCache = null
         val elapsedMs = (System.nanoTime() - started) / 1_000_000.0
         return mapOf(
             "requested" to total, "deleted" to deleted, "remaining" to stillAlive.size, "elapsedMs" to elapsedMs.toLong(),

@@ -11,7 +11,7 @@ class SplashOverlay extends StatefulWidget {
 }
 
 class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 3200));
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2850));
   bool _gone = false;
   static const TextStyle _st = TextStyle(fontSize: 40, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: Colors.white, height: 1.1);
 
@@ -71,11 +71,22 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
                 Center(
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     SizedBox(
-                      width: 150,
-                      height: 150,
+                      width: 176,
+                      height: 176,
                       child: Stack(alignment: Alignment.center, children: [
-                        CustomPaint(size: const Size(150, 150), painter: _ArcPainter(ring, pulse, C.cyan)),
-                        Opacity(opacity: logo, child: Transform.scale(scale: 0.78 + 0.22 * logo + 0.05 * pulse, child: ClipRRect(borderRadius: BorderRadius.circular(30), child: Image.asset('assets/icon/logo.png', width: 112, height: 112)))),
+                        CustomPaint(size: const Size(176, 176), painter: _ArcPainter(ring, pulse, C.cyan)),
+                        Container(
+                          width: 138,
+                          height: 138,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: RadialGradient(colors: [Colors.white.o(0.17), C.blue.o(0.12), C.bg.o(0.55)]),
+                            border: Border.all(color: Colors.white.o(0.22)),
+                            boxShadow: [BoxShadow(color: C.cyan.o(0.20 + 0.16 * pulse), blurRadius: 34 + 12 * pulse, spreadRadius: 1)],
+                          ),
+                          child: Center(child: Opacity(opacity: logo, child: Transform.rotate(angle: (1 - logo) * -0.16, child: Transform.scale(scale: 0.72 + 0.28 * logo + 0.04 * pulse, child: ClipRRect(borderRadius: BorderRadius.circular(30), child: Image.asset('assets/icon/logo.png', width: 106, height: 106)))))),
+                        ),
+                        Positioned(top: 14, right: 26, child: Opacity(opacity: ring, child: Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white, boxShadow: [BoxShadow(color: C.cyan.o(0.9), blurRadius: 14, spreadRadius: 3)])))),
                       ]),
                     ),
                     const SizedBox(height: 26),
