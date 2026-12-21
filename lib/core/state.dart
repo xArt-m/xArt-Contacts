@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'bridge.dart';
+import 'gen.dart';
 import 'i18n.dart';
 import 'theme.dart';
 

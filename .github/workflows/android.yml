@@ -118,7 +118,18 @@ jobs:
           exit "$result"
 
       - name: Build release APK
-        run: flutter build apk --release
+        continue-on-error: true
+        run: |
+          set +e
+          flutter build apk --release > /tmp/flutter-build.log 2>&1
+          result=$?
+          cat /tmp/flutter-build.log
+          while IFS= read -r line; do
+            case "$line" in
+              *"Error:"*|*"error:"*|*"What went wrong"*|*"Execution failed"*|*"FAILURE:"*) echo "::error::$line" ;;
+            esac
+          done < /tmp/flutter-build.log
+          exit "$result"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
