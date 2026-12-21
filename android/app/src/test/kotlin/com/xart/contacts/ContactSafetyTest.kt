@@ -20,7 +20,7 @@ class ContactSafetyTest {
     @Test
     fun aggregateWithForeignRawContactIsNeverDeleted() {
         val safe = ContactSafety.safeAggregateIds(
-            targetRawIds = setOf(10L),
+            targetRawIds = setOf(10L, 12L),
             candidateAggregateIds = listOf(7L, 8L),
             liveRawContactToAggregate = listOf(10L to 7L, 11L to 7L, 12L to 8L),
         )

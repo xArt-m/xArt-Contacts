@@ -80,18 +80,7 @@ jobs:
         run: flutter test
 
       - name: Android unit tests
-        continue-on-error: true
-        run: |
-          set +e
-          (cd android && ./gradlew testDebugUnitTest) > /tmp/android-tests.log 2>&1
-          result=$?
-          cat /tmp/android-tests.log
-          while IFS= read -r line; do
-            case "$line" in
-              *"e: "*|*" error "*|*"What went wrong"*|*"Execution failed"*|*"FAILURE:"*) echo "::error::$line" ;;
-            esac
-          done < /tmp/android-tests.log
-          exit "$result"
+        run: cd android && ./gradlew testDebugUnitTest
 
       - name: Build release APK
         run: flutter build apk --release
