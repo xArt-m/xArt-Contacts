@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Offline contact tool. Speed notes:
- *  - inserts: 120 contacts (360 ops) per applyBatch, aggregation disabled (no per-contact matching),
+ *  - inserts: up to 200 contacts per applyBatch, aggregation disabled (no per-contact matching),
  *    one lightweight marker (RawContacts.SOURCE_ID) instead of an extra Note row, raw ids recorded from results
  *  - deletes: by exact raw ids, many ids per statement, several statements per applyBatch (= one transaction)
  */
@@ -415,7 +415,7 @@ class MainActivity : FlutterActivity() {
             progress("deleteProgress", mapOf("done" to done, "total" to total, "rate" to if (elapsed > 0) done * 1000.0 / elapsed else 0.0))
         }
 
-        val stages = listOf("selection+sync", "selection", "per-id+sync", "per-id", "contact")
+        val stages = listOf("selection+sync", "selection", "per-id+sync", "per-id", "direct-selection", "contact")
         for (stage in stages) {
             if (pending.isEmpty() || cancelRequested.get()) break
             val before = pending.size
@@ -433,6 +433,13 @@ class MainActivity : FlutterActivity() {
                     "selection" -> runBatch(selectionOps(raw, ContactsContract.RawContacts._ID, batch.chunked(deleteIdsPerStatement)))
                     "per-id+sync" -> batch.chunked(deleteIdsPerStatement).forEach { runBatch(perIdOps(rawSync, it)) }
                     "per-id" -> batch.chunked(deleteIdsPerStatement).forEach { runBatch(perIdOps(raw, it)) }
+                    "direct-selection" -> batch.chunked(deleteIdsPerStatement).forEach { chunk ->
+                        try {
+                            contentResolver.delete(raw, "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")}) AND ${ContactsContract.RawContacts.DELETED}=0", null)
+                        } catch (e: Exception) {
+                            error = e.message ?: e.javaClass.simpleName
+                        }
+                    }
                     else -> {
                         // Never delete an aggregate that also contains raw contacts outside this explicit target set.
                         val cids = safeContactIdsOf(batch)
@@ -460,7 +467,7 @@ class MainActivity : FlutterActivity() {
         return mapOf(
             "requested" to total, "deleted" to deleted, "remaining" to stillAlive.size, "elapsedMs" to elapsedMs.toLong(),
             "rate" to if (elapsedMs > 0) deleted * 1000.0 / elapsedMs else 0.0, "stopped" to cancelRequested.get(),
-            "error" to (if (stillAlive.isNotEmpty() && deleted == 0) "blocked: ${error ?: "provider refused"}" else null),
+            "error" to (if (stillAlive.isNotEmpty()) "blocked: ${error ?: "provider left ${stillAlive.size} target contact(s) undeleted"}" else null),
             "method" to used.joinToString(", ")
         )
     }

@@ -7,7 +7,7 @@ import '../core/state.dart';
 import '../core/theme.dart';
 import 'widgets.dart';
 
-/// One glass capsule: device contact count + live status. Opens a panel automatically while an operation runs.
+/// Compact island-style glass capsule for contact count and operation status.
 class OpCapsule extends StatefulWidget {
   const OpCapsule({super.key});
   @override
@@ -38,10 +38,11 @@ class _OpCapsuleState extends State<OpCapsule> {
     _last = p;
     _t?.cancel();
     if (p == OpPhase.running) {
-      setState(() => panel = 'op');
+      // Keep the island compact while work runs; expand only when the user taps it.
+      setState(() => panel = '');
     } else if (p != OpPhase.idle) {
       setState(() => panel = 'op');
-      _t = Timer(const Duration(milliseconds: 4200), () {
+      _t = Timer(const Duration(milliseconds: 3200), () {
         if (mounted && !app.op.value.running) setState(() => panel = '');
       });
     }
@@ -78,13 +79,13 @@ class _OpCapsuleState extends State<OpCapsule> {
             return Pressable(
               onTap: () {
                 app.buzz();
-                if (panel == 'info') {
+                if (panel.isNotEmpty) {
                   setState(() => panel = '');
-                } else if (!app.op.value.running) {
+                } else if (app.op.value.running) {
+                  setState(() => panel = 'op');
+                } else {
                   app.refreshCount();
                   setState(() => panel = 'info');
-                } else {
-                  setState(() => panel = 'op');
                 }
               },
               child: AnimatedContainer(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -41,12 +42,13 @@ class OperationRecord {
 }
 
 class AppState extends ChangeNotifier {
-  final ValueNotifier<String> langN = ValueNotifier<String>('fa');
+  final ValueNotifier<String> langN = ValueNotifier<String>('en');
   final ValueNotifier<OpState> op = ValueNotifier<OpState>(const OpState());
   final ValueNotifier<int> deviceCount = ValueNotifier<int>(-1); // -1 = unknown yet
   final ValueNotifier<List<OperationRecord>> history = ValueNotifier<List<OperationRecord>>(<OperationRecord>[]);
-  String lang = 'fa';
-  double glass = 0.5;
+  Future<void> _historyWrite = Future<void>.value();
+  String lang = 'en';
+  double glass = 0.9;
   int themeIdx = 0;
   bool lite = false;
   bool haptics = true;
@@ -56,8 +58,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> boot() async {
     final p = await SharedPreferences.getInstance();
-    lang = p.getString('lang') ?? 'fa';
-    glass = p.getDouble('transp') ?? 0.5;
+    lang = p.getString('lang') ?? 'en';
+    glass = p.getDouble('transp') ?? 0.9;
     themeIdx = p.getInt('theme') ?? 0;
     lite = p.getBool('lite') ?? false;
     haptics = p.getBool('haptics') ?? true;
@@ -99,13 +101,17 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> _saveHistory() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString('operationHistory', jsonEncode(history.value.map((e) => e.toJson()).toList()));
-    } catch (_) {
-      // History persistence must never block contact operations.
-    }
+  Future<void> _saveHistory() {
+    final snapshot = jsonEncode(history.value.map((e) => e.toJson()).toList());
+    _historyWrite = _historyWrite.then((_) async {
+      try {
+        final p = await SharedPreferences.getInstance();
+        await p.setString('operationHistory', snapshot);
+      } catch (_) {
+        // History persistence must never block contact operations.
+      }
+    });
+    return _historyWrite;
   }
 
   Future<void> _putHistory(OperationRecord record) async {
@@ -183,8 +189,8 @@ class AppState extends ChangeNotifier {
     if (op.value.running) return;
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     final record = OperationRecord(id: id, kind: 'create', startedAt: DateTime.now().toIso8601String(), from: phone, to: phoneAt(phone, count - 1) ?? phone, name: name, status: 'running', requested: count);
-    await _putHistory(record);
     op.value = OpState(kind: OpKind.create, phase: OpPhase.running, total: count);
+    unawaited(_putHistory(record));
     var finalRecord = record;
     try {
       if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
@@ -208,8 +214,8 @@ class AppState extends ChangeNotifier {
     if (op.value.running) return;
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     final record = OperationRecord(id: id, kind: 'delete', startedAt: DateTime.now().toIso8601String(), from: phone ?? 'xArt', to: phone == null ? '' : (phoneAt(phone, count - 1) ?? phone), name: '', status: 'running', requested: expected);
-    await _putHistory(record);
     op.value = OpState(kind: OpKind.delete, phase: OpPhase.running, total: expected);
+    unawaited(_putHistory(record));
     var finalRecord = record;
     try {
       if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');

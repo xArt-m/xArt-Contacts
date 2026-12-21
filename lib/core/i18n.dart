@@ -1,6 +1,6 @@
-/// Persian (default), English, Arabic.  `'key'.tr`
+/// English (default), Persian, Arabic.  `'key'.tr`
 class L10n {
-  static String lang = 'fa';
+  static String lang = 'en';
   static bool get rtl => lang != 'en';
   static String t(String k) => _m[lang]?[k] ?? _m['en']![k] ?? k;
   static String f(String k, List<Object> a) {

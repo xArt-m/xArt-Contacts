@@ -40,7 +40,7 @@ class FloatDock extends StatelessWidget {
                 width: w - 14,
                 height: h - 14,
                 child: Container(
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(28), gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.blue.o(0.95), C.blue.o(0.65)]), border: Border.all(color: Colors.white.o(0.35)), boxShadow: [BoxShadow(color: C.blue.o(0.5), blurRadius: 18, spreadRadius: -3)]),
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(28), gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white.o(0.16), Colors.white.o(0.07)]), border: Border.all(color: Colors.white.o(0.28)), boxShadow: [BoxShadow(color: C.blue.o(0.16), blurRadius: 18, spreadRadius: -3)]),
                 ),
               ),
               Row(children: [
@@ -54,9 +54,9 @@ class FloatDock extends StatelessWidget {
                       child: SizedBox(
                         height: h,
                         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                          AnimatedScale(duration: const Duration(milliseconds: 300), curve: Curves.easeOutBack, scale: i == index ? 1.12 : 1, child: Icon(i == index ? items[i].iconActive : items[i].icon, size: 24, color: i == index ? C.onAccent : Colors.white.o(0.65))),
+                          AnimatedScale(duration: const Duration(milliseconds: 300), curve: Curves.easeOutBack, scale: i == index ? 1.12 : 1, child: Icon(i == index ? items[i].iconActive : items[i].icon, size: 24, color: i == index ? C.cyan : Colors.white.o(0.58))),
                           const SizedBox(height: 3),
-                          Text(items[i].label, style: TextStyle(fontSize: 10.5, fontWeight: i == index ? FontWeight.w800 : FontWeight.w500, color: i == index ? C.onAccent : Colors.white.o(0.6)), maxLines: 1, overflow: TextOverflow.ellipsis),
+                          Text(items[i].label, style: TextStyle(fontSize: 10.5, fontWeight: i == index ? FontWeight.w800 : FontWeight.w500, color: i == index ? C.cyan : Colors.white.o(0.58)), maxLines: 1, overflow: TextOverflow.ellipsis),
                         ]),
                       ),
                     ),

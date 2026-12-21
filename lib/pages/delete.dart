@@ -22,11 +22,23 @@ class _DeletePageState extends State<DeletePage> {
   @override
   void initState() {
     super.initState();
+    _phone.addListener(_invalidatePreview);
+    _count.addListener(_invalidatePreview);
     app.refreshCount();
+  }
+
+  void _invalidatePreview() {
+    if (preview == null && error == null) return;
+    setState(() {
+      preview = null;
+      error = null;
+    });
   }
 
   @override
   void dispose() {
+    _phone.removeListener(_invalidatePreview);
+    _count.removeListener(_invalidatePreview);
     _phone.dispose();
     _count.dispose();
     super.dispose();
@@ -65,24 +77,32 @@ class _DeletePageState extends State<DeletePage> {
     if (e != null) return;
     FocusScope.of(context).unfocus();
     setState(() => checking = true);
+    final checkedPhone = _phone.text.trim();
+    final checkedCount = int.parse(_count.text.trim());
     try {
       if (!await Bridge.permissions()) throw 'perm';
-      final c = await Bridge.previewRange(_phone.text.trim(), int.parse(_count.text.trim()));
-      if (mounted) setState(() => preview = c);
+      final c = await Bridge.previewRange(checkedPhone, checkedCount);
+      if (mounted && _phone.text.trim() == checkedPhone && int.tryParse(_count.text.trim()) == checkedCount) {
+        setState(() => preview = c);
+      }
     } catch (_) {
-      if (mounted) setState(() => error = 'perm_denied'.tr);
+      if (mounted && _phone.text.trim() == checkedPhone && int.tryParse(_count.text.trim()) == checkedCount) {
+        setState(() => error = 'perm_denied'.tr);
+      }
     }
     if (mounted) setState(() => checking = false);
   }
 
   Future<void> _deleteRange() async {
     final c = preview ?? 0;
-    if (c <= 0) return;
-    final ok = await confirmDialog(context, 'confirm_delete'.tr, 'confirm_range_body'.trf([c, _phone.text.trim()]), yes: 'delete'.tr, color: C.err);
+    final phone = _phone.text.trim();
+    final count = int.tryParse(_count.text.trim());
+    if (c <= 0 || count == null || !validPhone(phone) || !rangeFits(phone, count)) return;
+    final ok = await confirmDialog(context, 'confirm_delete'.tr, 'confirm_range_body'.trf([c, phone]), yes: 'delete'.tr, color: C.err);
     if (!ok) return;
     app.buzz(true);
     setState(() => preview = null);
-    app.runDelete(phone: _phone.text.trim(), count: int.parse(_count.text.trim()), expected: c);
+    app.runDelete(phone: phone, count: count, expected: c);
   }
 
   @override
