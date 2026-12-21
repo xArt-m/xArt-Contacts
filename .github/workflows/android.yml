@@ -74,62 +74,16 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        continue-on-error: true
-        run: |
-          set +e
-          flutter analyze --no-fatal-infos --no-fatal-warnings > /tmp/analyze.log 2>&1
-          result=$?
-          cat /tmp/analyze.log
-          while IFS= read -r line; do
-            case "$line" in
-              *" - error - "*) echo "::error::$line" ;;
-              *" - warning - "*) echo "::warning::$line" ;;
-              *" - info - "*) echo "::notice::$line" ;;
-            esac
-          done < /tmp/analyze.log
-          exit "$result"
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Test
-        continue-on-error: true
-        run: |
-          set +e
-          flutter test > /tmp/flutter-test.log 2>&1
-          result=$?
-          cat /tmp/flutter-test.log
-          while IFS= read -r line; do
-            case "$line" in
-              *"Error:"*|*"error:"*|*"Failed to load"*) echo "::error::$line" ;;
-            esac
-          done < /tmp/flutter-test.log
-          exit "$result"
+        run: flutter test
 
       - name: Android unit tests
-        continue-on-error: true
-        run: |
-          set +e
-          (cd android && ./gradlew testDebugUnitTest) > /tmp/android-tests.log 2>&1
-          result=$?
-          cat /tmp/android-tests.log
-          while IFS= read -r line; do
-            case "$line" in
-              *"e: "*|*" error "*|*"What went wrong"*|*"Execution failed"*|*"FAILURE:"*) echo "::error::$line" ;;
-            esac
-          done < /tmp/android-tests.log
-          exit "$result"
+        run: cd android && ./gradlew testDebugUnitTest
 
       - name: Build release APK
-        continue-on-error: true
-        run: |
-          set +e
-          flutter build apk --release > /tmp/flutter-build.log 2>&1
-          result=$?
-          cat /tmp/flutter-build.log
-          while IFS= read -r line; do
-            case "$line" in
-              *"Error:"*|*"error:"*|*"What went wrong"*|*"Execution failed"*|*"FAILURE:"*) echo "::error::$line" ;;
-            esac
-          done < /tmp/flutter-build.log
-          exit "$result"
+        run: flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
