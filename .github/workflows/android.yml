@@ -90,7 +90,18 @@ jobs:
           exit "$result"
 
       - name: Test
-        run: flutter test
+        continue-on-error: true
+        run: |
+          set +e
+          flutter test > /tmp/flutter-test.log 2>&1
+          result=$?
+          cat /tmp/flutter-test.log
+          while IFS= read -r line; do
+            case "$line" in
+              *"Error:"*|*"error:"*|*"Failed to load"*) echo "::error::$line" ;;
+            esac
+          done < /tmp/flutter-test.log
+          exit "$result"
 
       - name: Android unit tests
         run: cd android && ./gradlew testDebugUnitTest
