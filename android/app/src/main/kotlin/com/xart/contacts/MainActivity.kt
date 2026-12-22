@@ -147,7 +147,9 @@ class MainActivity : FlutterActivity() {
 
     private fun existingKeys(): HashSet<String> {
         val keys = HashSet<String>()
-        contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { c ->
+        val cursor = contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)
+            ?: throw IllegalStateException("Contacts provider could not read phone numbers")
+        cursor.use { c ->
             val col = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
             while (c.moveToNext()) {
                 val k = numberKey(c.getString(col) ?: "")
@@ -176,10 +178,11 @@ class MainActivity : FlutterActivity() {
     private fun aliveRawIds(ids: Collection<Long>): List<Long> {
         val out = ArrayList<Long>()
         ids.toList().chunked(500).forEach { chunk ->
-            contentResolver.query(
+            val cursor = contentResolver.query(
                 ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
                 "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")}) AND ${ContactsContract.RawContacts.DELETED}=0", null, null
-            )?.use { c -> while (c.moveToNext()) out.add(c.getLong(0)) }
+            ) ?: throw IllegalStateException("Contacts provider could not verify raw contact state")
+            cursor.use { c -> while (c.moveToNext()) out.add(c.getLong(0)) }
         }
         return out
     }
@@ -189,16 +192,18 @@ class MainActivity : FlutterActivity() {
         val out = LinkedHashSet<Long>()
         val recorded = readIds()
         if (recorded.isNotEmpty()) out.addAll(aliveRawIds(recorded))
-        contentResolver.query(
+        val sourceCursor = contentResolver.query(
             ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
             "${ContactsContract.RawContacts.SOURCE_ID} LIKE ? AND ${ContactsContract.RawContacts.DELETED}=0", arrayOf("$markerPrefix%"), null
-        )?.use { c -> while (c.moveToNext()) out.add(c.getLong(0)) }
-        contentResolver.query(
+        ) ?: throw IllegalStateException("Contacts provider could not search xArt markers")
+        sourceCursor.use { c -> while (c.moveToNext()) out.add(c.getLong(0)) }
+        val noteCursor = contentResolver.query(
             ContactsContract.Data.CONTENT_URI, arrayOf(ContactsContract.Data.RAW_CONTACT_ID),
             "${ContactsContract.Data.MIMETYPE}=? AND ${ContactsContract.CommonDataKinds.Note.NOTE} LIKE ?",
             arrayOf(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE, "$markerPrefix%"), null
-        )?.use { c -> while (c.moveToNext()) out.add(c.getLong(0)) }
-        return out
+        ) ?: throw IllegalStateException("Contacts provider could not search legacy xArt markers")
+        noteCursor.use { c -> while (c.moveToNext()) out.add(c.getLong(0)) }
+        return LinkedHashSet(aliveRawIds(out))
     }
 
     private fun idsForRange(startPhone: String, count: Int): List<Long> {
@@ -206,10 +211,11 @@ class MainActivity : FlutterActivity() {
         val targets = HashSet<String>()
         for (i in 0 until count) targets.add(numberKey((first + i).toString().padStart(startPhone.length, '0')))
         val ids = LinkedHashSet<Long>()
-        contentResolver.query(
+        val cursor = contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(ContactsContract.CommonDataKinds.Phone.RAW_CONTACT_ID, ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null
-        )?.use { c ->
+        ) ?: throw IllegalStateException("Contacts provider could not scan phone numbers for the requested range")
+        cursor.use { c ->
             while (c.moveToNext()) if (targets.contains(numberKey(c.getString(1) ?: ""))) ids.add(c.getLong(0))
         }
         return ids.toList()
@@ -338,11 +344,12 @@ class MainActivity : FlutterActivity() {
             val ids = collectCreatedIds()
             val loaded = ArrayList<Pair<String, String>>()
             if (ids.isNotEmpty()) {
-                contentResolver.query(
+                val cursor = contentResolver.query(
                     ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                     arrayOf(ContactsContract.CommonDataKinds.Phone.RAW_CONTACT_ID, ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
                     null, null, null
-                )?.use { c ->
+                ) ?: throw IllegalStateException("Contacts provider could not list xArt phone numbers")
+                cursor.use { c ->
                     while (c.moveToNext()) if (ids.contains(c.getLong(0))) loaded.add(Pair(c.getString(1) ?: "", c.getString(2) ?: ""))
                 }
             }
@@ -357,10 +364,8 @@ class MainActivity : FlutterActivity() {
 
     // ------------------------------------------------------------------ delete
     /**
-     * Deletes the given raw contacts, trying progressively more compatible methods and verifying after each group:
-     *  1 sync-adapter style selection delete (hard delete)   2 normal selection delete
-     *  3 per-id URI delete (sync flag)                         4 per-id URI delete (normal)
-     *  5 delete the aggregated Contact that owns the raw contact
+     * Deletes exact target raw-contact IDs, verifying after every pass. Last-resort aggregate deletion is
+     * permitted only when every live raw contact in that aggregate is explicitly in the target set.
      */
     private fun deleteJob(ids: List<Long>, clearRecorded: Boolean): Map<String, Any?> {
         val started = System.nanoTime()
@@ -415,7 +420,7 @@ class MainActivity : FlutterActivity() {
             progress("deleteProgress", mapOf("done" to done, "total" to total, "rate" to if (elapsed > 0) done * 1000.0 / elapsed else 0.0))
         }
 
-        val stages = listOf("selection+sync", "selection", "per-id+sync", "per-id", "direct-selection", "contact")
+        val stages = listOf("selection+sync", "selection", "per-id+sync", "per-id", "direct-selection", "direct-id", "contact", "direct-contact")
         for (stage in stages) {
             if (pending.isEmpty() || cancelRequested.get()) break
             val before = pending.size
@@ -435,15 +440,36 @@ class MainActivity : FlutterActivity() {
                     "per-id" -> batch.chunked(deleteIdsPerStatement).forEach { runBatch(perIdOps(raw, it)) }
                     "direct-selection" -> batch.chunked(deleteIdsPerStatement).forEach { chunk ->
                         try {
-                            contentResolver.delete(raw, "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")}) AND ${ContactsContract.RawContacts.DELETED}=0", null)
+                            val removed = contentResolver.delete(raw, "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")}) AND ${ContactsContract.RawContacts.DELETED}=0", null)
+                            if (removed == 0) error = "provider refused raw-contact selection delete"
                         } catch (e: Exception) {
                             error = e.message ?: e.javaClass.simpleName
                         }
                     }
-                    else -> {
+                    "direct-id" -> batch.forEach { id ->
+                        try {
+                            val removed = contentResolver.delete(ContentUris.withAppendedId(raw, id), null, null)
+                            if (removed == 0) error = "provider refused raw-contact delete for id $id"
+                        } catch (e: Exception) {
+                            error = e.message ?: e.javaClass.simpleName
+                        }
+                    }
+                    "contact" -> {
                         // Never delete an aggregate that also contains raw contacts outside this explicit target set.
                         val cids = safeContactIdsOf(batch)
                         if (cids.isNotEmpty()) runBatch(selectionOps(contactsUri, ContactsContract.Contacts._ID, cids.chunked(deleteIdsPerStatement)))
+                    }
+                    else -> {
+                        // Direct URI fallback remains safe only for aggregates whose every raw row is targeted.
+                        val cids = safeContactIdsOf(batch)
+                        cids.forEach { id ->
+                            try {
+                                val removed = contentResolver.delete(ContentUris.withAppendedId(contactsUri, id), null, null)
+                                if (removed == 0) error = "provider refused aggregate-contact delete for id $id"
+                            } catch (e: Exception) {
+                                error = e.message ?: e.javaClass.simpleName
+                            }
+                        }
                     }
                 }
                 val alive = aliveRawIds(batch)

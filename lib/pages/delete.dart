@@ -48,7 +48,11 @@ class _DeletePageState extends State<DeletePage> {
     await app.refreshCount();
     final n = app.deviceCount.value;
     if (!mounted) return;
-    if (n <= 0) {
+    if (n < 0) {
+      setState(() => error = 'perm_denied'.tr);
+      return;
+    }
+    if (n == 0) {
       setState(() => error = 'nothing_to_delete'.tr);
       return;
     }
@@ -85,9 +89,9 @@ class _DeletePageState extends State<DeletePage> {
       if (mounted && _phone.text.trim() == checkedPhone && int.tryParse(_count.text.trim()) == checkedCount) {
         setState(() => preview = c);
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted && _phone.text.trim() == checkedPhone && int.tryParse(_count.text.trim()) == checkedCount) {
-        setState(() => error = 'perm_denied'.tr);
+        setState(() => error = e == 'perm' ? 'perm_denied'.tr : '$e');
       }
     }
     if (mounted) setState(() => checking = false);
@@ -167,7 +171,7 @@ class _DeletePageState extends State<DeletePage> {
                   tint: C.warn,
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Text('blocked_hint'.tr, style: const TextStyle(height: 1.6, fontSize: 12.5)),
-                    if (o.message.startsWith('blocked')) Padding(padding: const EdgeInsets.only(top: 6), child: Directionality(textDirection: TextDirection.ltr, child: Text(o.message, style: const TextStyle(color: C.text2, fontSize: 11)))),
+                    if (o.message.isNotEmpty && o.message != 'perm') Padding(padding: const EdgeInsets.only(top: 6), child: Directionality(textDirection: TextDirection.ltr, child: Text(o.message, style: const TextStyle(color: C.text2, fontSize: 11)))),
                     const SizedBox(height: 10),
                     GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings),
                   ]),
