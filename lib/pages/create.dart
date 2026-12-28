@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/bridge.dart';
 import '../core/gen.dart';
+import '../core/import_contacts.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
@@ -19,6 +20,7 @@ class _CreatePageState extends State<CreatePage> {
   late final TextEditingController _count = TextEditingController(text: app.lastCount.isEmpty ? '$kDefaultCount' : app.lastCount);
   String? error;
   bool checking = false;
+  List<ImportedContact> _importedContacts = const [];
 
   @override
   void dispose() {
@@ -29,6 +31,11 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   int get _n => int.tryParse(_count.text.trim()) ?? 0;
+
+  List<Map<String, Object?>> get _historicalRanges => app.history.value
+      .where((r) => r.kind == 'create' && r.completed == r.requested && r.skipped == 0 && r.failed == 0)
+      .map((r) => <String, Object?>{'startPhone': r.from, 'count': r.requested})
+      .toList(growable: false);
 
   String? _validate() {
     final p = _phone.text.trim();
@@ -41,7 +48,7 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   /// 0 = cancel, 1 = create only new numbers, 2 = create all (including duplicates)
-  Future<int> _dupDialog(int dup, int n, List<String> samples) async {
+  Future<int> _dupDialog(int dup, int n, int previouslyCreated, int alreadyOnDevice, int previouslyDeleted, List<String> samples) async {
     final r = await showDialog<int>(
       context: context,
       builder: (ctx) => Directionality(
@@ -53,6 +60,12 @@ class _CreatePageState extends State<CreatePage> {
           content: SingleChildScrollView(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Text('dup_body'.trf([dup, n]), style: const TextStyle(color: C.text2, height: 1.6)),
+              const SizedBox(height: 6),
+              Text('dup_sources'.trf([alreadyOnDevice, previouslyCreated]), style: const TextStyle(color: C.text2, height: 1.5)),
+              if (previouslyDeleted > 0) ...[
+                const SizedBox(height: 6),
+                Text('dup_deleted'.trf([previouslyDeleted]), style: TextStyle(color: C.warn, fontWeight: FontWeight.w800, height: 1.5)),
+              ],
               const SizedBox(height: 10),
               Directionality(textDirection: TextDirection.ltr, child: Text('${samples.join('\n')}${dup > samples.length ? '\n…' : ''}', style: TextStyle(color: C.warn, height: 1.6, fontWeight: FontWeight.w700))),
             ]),
@@ -69,13 +82,58 @@ class _CreatePageState extends State<CreatePage> {
     return r ?? 0;
   }
 
-  Future<void> _start() async {
-    final e = _validate();
-    setState(() => error = e);
-    if (e != null) return;
+  Future<void> _useImported(String content) async {
+    final contacts = parseContactImport(content);
+    if (contacts.isEmpty) {
+      if (mounted) setState(() => error = 'import_empty'.tr);
+      return;
+    }
+    if (contacts.length > kMaxPerRun) {
+      if (mounted) setState(() => error = 'err_count'.trf([kMaxPerRun]));
+      return;
+    }
+    setState(() {
+      error = null;
+      _importedContacts = contacts;
+      _phone.text = contacts.first.phone;
+      _name.text = contacts.first.name;
+      _count.text = '${contacts.length}';
+    });
+  }
+
+  Future<void> _pasteImport() async {
+    final controller = TextEditingController();
+    final content = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xF0101A2E),
+        title: Text('paste_import'.tr),
+        content: SizedBox(width: 420, child: TextField(controller: controller, autofocus: true, minLines: 7, maxLines: 12, keyboardType: TextInputType.multiline, decoration: InputDecoration(hintText: 'import_hint'.tr))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('cancel'.tr)),
+          TextButton(onPressed: () => Navigator.pop(ctx, controller.text), child: Text('import_action'.tr)),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (content != null) await _useImported(content);
+  }
+
+  Future<void> _pickImport() async {
+    try {
+      final file = await Bridge.pickContactFile();
+      if (file != null) await _useImported(file.content);
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
+  Future<void> _startImported() async {
+    if (_importedContacts.isEmpty) return;
     FocusScope.of(context).unfocus();
-    final p = _phone.text.trim(), nm = _name.text.trim(), n = _n;
     setState(() => checking = true);
+    final contacts = List<ImportedContact>.unmodifiable(_importedContacts);
+    final ranges = _historicalRanges;
     var allowDup = false;
     var confirmed = false;
     try {
@@ -83,16 +141,58 @@ class _CreatePageState extends State<CreatePage> {
         if (mounted) setState(() => error = 'perm_denied'.tr);
         return;
       }
-      final pv = await Bridge.previewCreate(p, n);
+      final preview = await Bridge.previewCreateList(contacts.map((e) => e.toMap()).toList(growable: false), historicalRanges: ranges);
+      if (!mounted) return;
+      if (preview.duplicates > 0) {
+        final choice = await _dupDialog(preview.duplicates, contacts.length, preview.previouslyCreated, preview.alreadyOnDevice, preview.previouslyDeleted, preview.samples);
+        if (choice == 0 || !mounted) return;
+        allowDup = choice == 2;
+        confirmed = true;
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+      return;
+    } finally {
+      if (mounted) setState(() => checking = false);
+    }
+    if (!confirmed && app.confirmCreate) {
+      final ok = await confirmDialog(context, 'confirm_create'.tr, 'confirm_create_body'.trf([contacts.length, contacts.first.phone, contacts.last.phone]), yes: 'start'.tr);
+      if (!ok) return;
+    }
+    await app.remember(contacts.first.phone, contacts.first.name, '${contacts.length}');
+    app.buzz(true);
+    app.runCreate(contacts.first.phone, 'imported', contacts.length, allowDuplicates: allowDup, historicalRanges: ranges, contacts: contacts.map((e) => e.toMap()).toList(growable: false));
+  }
+
+  Future<void> _start() async {
+    if (_importedContacts.isNotEmpty) {
+      await _startImported();
+      return;
+    }
+    final e = _validate();
+    setState(() => error = e);
+    if (e != null) return;
+    FocusScope.of(context).unfocus();
+    final p = _phone.text.trim(), nm = _name.text.trim(), n = _n;
+    setState(() => checking = true);
+    final historicalRanges = _historicalRanges;
+    var allowDup = false;
+    var confirmed = false;
+    try {
+      if (!await Bridge.permissions()) {
+        if (mounted) setState(() => error = 'perm_denied'.tr);
+        return;
+      }
+      final pv = await Bridge.previewCreate(p, n, historicalRanges: historicalRanges);
       if (!mounted) return;
       if (pv.duplicates > 0) {
-        final c = await _dupDialog(pv.duplicates, n, pv.samples);
+        final c = await _dupDialog(pv.duplicates, n, pv.previouslyCreated, pv.alreadyOnDevice, pv.previouslyDeleted, pv.samples);
         if (c == 0 || !mounted) return;
         allowDup = c == 2;
         confirmed = true;
       }
-    } catch (_) {
-      if (mounted) setState(() => error = 'perm_denied'.tr);
+    } catch (e) {
+      if (mounted) setState(() => error = e == 'perm' ? 'perm_denied'.tr : '$e');
       return;
     } finally {
       if (mounted) setState(() => checking = false);
@@ -103,7 +203,7 @@ class _CreatePageState extends State<CreatePage> {
     }
     await app.remember(p, nm, _count.text.trim());
     app.buzz(true);
-    app.runCreate(p, nm, n, allowDuplicates: allowDup);
+    app.runCreate(p, nm, n, allowDuplicates: allowDup, historicalRanges: historicalRanges);
   }
 
   @override
@@ -114,23 +214,44 @@ class _CreatePageState extends State<CreatePage> {
         final busy = o.running;
         final n = _n;
         final p = _phone.text.trim();
-        final show = validPhone(p) && n >= 1 && n <= kMaxPerRun && rangeFits(p, n);
+        final show = _importedContacts.isEmpty && validPhone(p) && n >= 1 && n <= kMaxPerRun && rangeFits(p, n);
         final last = o.kind == OpKind.create && !o.running && o.phase != OpPhase.idle;
         return PageScaffold(
           title: 'nav_create'.tr,
           subtitle: 'create_sub'.tr,
           children: [
             Glass(
+              tint: C.cyan,
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                XField(label: 'start_phone'.tr, controller: _phone, type: TextInputType.number, hint: '09120000000', enabled: !busy, icon: Icons.phone_iphone_rounded),
+                Text('import_title'.tr, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  ChipX(label: 'paste_import'.tr, selected: false, onTap: busy ? null : _pasteImport),
+                  ChipX(label: 'file_import'.tr, selected: false, onTap: busy ? null : _pickImport),
+                  if (_importedContacts.isNotEmpty) ChipX(label: 'clear_import'.tr, selected: true, onTap: busy ? null : () => setState(() => _importedContacts = const [])),
+                ]),
+                if (_importedContacts.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text('import_loaded'.trf([_importedContacts.length]), style: TextStyle(color: C.cyan, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 5),
+                  Text(_importedContacts.take(3).map((e) => '${e.name.isEmpty ? '—' : e.name}  ${e.phone}').join('\n'), maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.text2, fontSize: 11.5, height: 1.45)),
+                ],
+              ]),
+            ),
+            const SizedBox(height: 12),
+            Glass(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                XField(label: 'start_phone'.tr, controller: _phone, type: TextInputType.number, hint: '09120000000', enabled: !busy && _importedContacts.isEmpty, icon: Icons.phone_iphone_rounded),
                 const SizedBox(height: 14),
-                XField(label: 'base_name'.tr, controller: _name, hint: 'xArt', enabled: !busy, icon: Icons.badge_outlined, ltr: false),
+                XField(label: 'base_name'.tr, controller: _name, hint: 'xArt', enabled: !busy && _importedContacts.isEmpty, icon: Icons.badge_outlined, ltr: false),
+                const SizedBox(height: 5),
+                Text('name_pattern_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 11.5)),
                 const SizedBox(height: 14),
-                XField(label: 'count'.tr, controller: _count, type: TextInputType.number, enabled: !busy, icon: Icons.numbers_rounded),
+                XField(label: 'count'.tr, controller: _count, type: TextInputType.number, enabled: !busy && _importedContacts.isEmpty, icon: Icons.numbers_rounded),
                 const SizedBox(height: 10),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final c in const [100, 1000, 5000, 10000]) ChipX(label: '$c', selected: _n == c, onTap: busy ? null : () => setState(() => _count.text = '$c')),
-                  ChipX(label: 'custom'.tr, selected: !const [100, 1000, 5000, 10000].contains(_n), onTap: busy ? null : () => setState(() => _count.clear())),
+                  for (final c in const [100, 1000, 5000, 10000]) ChipX(label: '$c', selected: _n == c, onTap: busy || _importedContacts.isNotEmpty ? null : () => setState(() => _count.text = '$c')),
+                  ChipX(label: 'custom'.tr, selected: !const [100, 1000, 5000, 10000].contains(_n), onTap: busy || _importedContacts.isNotEmpty ? null : () => setState(() => _count.clear())),
                 ]),
                 const SizedBox(height: 6),
                 Text('count_hint'.trf([kMaxPerRun]), style: const TextStyle(color: C.text2, fontSize: 11.5)),

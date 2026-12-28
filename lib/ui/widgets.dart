@@ -42,12 +42,14 @@ class ChipX extends StatelessWidget {
 class CountUp extends StatelessWidget {
   final int value;
   final TextStyle? style;
-  const CountUp(this.value, {super.key, this.style});
+  final Duration duration;
+  final Curve curve;
+  const CountUp(this.value, {super.key, this.style, this.duration = const Duration(milliseconds: 500), this.curve = Curves.easeOutCubic});
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: value.toDouble()),
-        duration: const Duration(milliseconds: 500),
-        curve: Curves.easeOutCubic,
+        duration: duration,
+        curve: curve,
         builder: (context, v, _) => Text('${v.round()}', style: style),
       );
 }

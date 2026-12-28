@@ -28,5 +28,6 @@ bool rangeFits(String start, int count) {
 String nameAt(String base, int index) {
   final b = base.trim();
   if (b.isEmpty) return 'xArt Contact ${index + 1}';
+  if (b.contains('{n}')) return b.replaceAll('{n}', '${index + 1}');
   return index == 0 ? b : '$b ${index + 1}';
 }

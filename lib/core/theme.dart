@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'i18n.dart';
 
 // ====================================================================== themes
 class AppTheme {
@@ -12,7 +13,7 @@ class AppTheme {
 class ThemeCfg {
   static final ValueNotifier<int> index = ValueNotifier<int>(0);
   static const List<AppTheme> all = [
-    AppTheme('midnight', 'Midnight', Color(0xFF04060C), Color(0xFF0B1220), Color(0xFF168CFF), Color(0xFF55DFFF), Color(0xFF866BFF)),
+    AppTheme('midnight', 'Midnight', Color(0xFF030405), Color(0xFF090B0F), Color(0xFF86AFFF), Color(0xFFB8D0FF), Color(0xFF9B91FF)),
     AppTheme('mono', 'Mono', Color(0xFF000000), Color(0xFF0E0E10), Color(0xFFD9D9DE), Color(0xFFFFFFFF), Color(0xFF8E8E93), onAccent: Color(0xFF000000)),
     AppTheme('emerald', 'Emerald', Color(0xFF03090A), Color(0xFF0A1714), Color(0xFF14B87A), Color(0xFF7CF2C4), Color(0xFF2DD4BF)),
     AppTheme('sunset', 'Sunset', Color(0xFF0B0507), Color(0xFF1A0E10), Color(0xFFFF7A45), Color(0xFFFFC857), Color(0xFFFF4D8D)),
@@ -43,11 +44,11 @@ extension Alpha on Color {
 
 /// Glass tuning. `level` = TRANSPARENCY from 0 (solid frosted) to 1 (fully clear, only the light rim stays).
 class GlassCfg {
-  static final ValueNotifier<double> level = ValueNotifier<double>(0.5);
+  static final ValueNotifier<double> level = ValueNotifier<double>(0.9);
   static final ValueNotifier<bool> lite = ValueNotifier<bool>(false);
   static double get t => level.value.clamp(0.0, 1.0);
   static double get surface => 1 - t;
-  static double get blur => 6 + 22 * surface;
+  static double get blur => 14 + 22 * surface;
 }
 
 ThemeData buildTheme() {
@@ -100,9 +101,9 @@ class _AuroraBackgroundState extends State<AuroraBackground> with SingleTickerPr
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
-    final o1 = _orb(420, C.blue.o(0.30));
-    final o2 = _orb(420, C.purple.o(0.20));
-    final o3 = _orb(380, C.cyan.o(0.16));
+    final o1 = _orb(420, C.blue.o(0.12));
+    final o2 = _orb(420, C.purple.o(0.08));
+    final o3 = _orb(380, C.cyan.o(0.07));
     return RepaintBoundary(
       child: Stack(children: [
         Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.lerp(C.bg, C.blue, 0.05)!, C.bg, C.bg])))),
@@ -141,8 +142,8 @@ class _BeamPainter extends CustomPainter {
     final p = Path()
       ..moveTo(s.width * 0.20, s.height * 1.02)
       ..cubicTo(s.width * 0.55, s.height * 0.86, s.width * 0.75, s.height * 0.70, s.width * 1.05, s.height * 0.56);
-    canvas.drawPath(p, Paint()..style = PaintingStyle.stroke..strokeWidth = 30..color = C.blue.o(0.16)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 26));
-    canvas.drawPath(p, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = C.cyan.o(0.45));
+    canvas.drawPath(p, Paint()..style = PaintingStyle.stroke..strokeWidth = 24..color = C.blue.o(0.06)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 24));
+    canvas.drawPath(p, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.3..color = C.cyan.o(0.18));
   }
 
   @override
@@ -260,26 +261,27 @@ class FrostBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<double>(
         valueListenable: GlassCfg.level,
-        builder: (context, _, __) {
-          final s = GlassCfg.surface;
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(radius),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-              child: CustomPaint(
-                foregroundPainter: GlassRimPainter(radius, accent: accent ?? C.cyan),
-                child: Container(
-                  padding: padding,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(radius),
-                    gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.o(0.03 + 0.10 * s), Color.lerp(C.bg, Colors.black, 0.3)!.o(0.10 + 0.80 * s)]),
-                  ),
-                  child: child,
+        builder: (context, _, __) => ValueListenableBuilder<bool>(
+          valueListenable: GlassCfg.lite,
+          builder: (context, lite, ___) {
+            final s = GlassCfg.surface;
+            final surface = CustomPaint(
+              foregroundPainter: GlassRimPainter(radius, accent: accent ?? C.cyan),
+              child: Container(
+                padding: padding,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.o(0.055 + 0.12 * s), Color.lerp(C.bg, Colors.black, 0.3)!.o(0.12 + 0.76 * s)]),
                 ),
+                child: child,
               ),
-            ),
-          );
-        },
+            );
+            return ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: lite ? surface : BackdropFilter(filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur), child: surface),
+            );
+          },
+        ),
       );
 }
 
@@ -441,12 +443,21 @@ class PageScaffold extends StatelessWidget {
       cacheExtent: 600,
       padding: EdgeInsets.fromLTRB(18, MediaQuery.of(context).padding.top + 52, 18, 140),
       children: [
-        SizedBox(height: 40, child: Row(children: [const BrandMark(), const Spacer(), if (action != null) action!])),
-        const SizedBox(height: 14),
-        Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-        if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 12.5))),
-        const SizedBox(height: 14),
-        for (var i = 0; i < children.length; i++) FadeSlideIn(key: ValueKey('ps$i'), delay: Duration(milliseconds: 40 * (i > 6 ? 6 : i)), child: children[i]),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(children: [const BrandMark(), const Spacer(), if (action != null) action!]),
+        ),
+        const SizedBox(height: 20),
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Container(width: 4, height: 40, decoration: BoxDecoration(borderRadius: BorderRadius.circular(4), gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.cyan, C.blue]))),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ShaderMask(shaderCallback: (r) => LinearGradient(colors: [Colors.white, C.cyan.o(0.9)]).createShader(r), child: Text(title, style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w900, letterSpacing: -0.4, color: Colors.white))),
+            if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 12.5))),
+          ])),
+        ]),
+        const SizedBox(height: 18),
+        for (var i = 0; i < children.length; i++) FadeSlideIn(key: ValueKey('ps$i'), delay: Duration(milliseconds: 55 * (i > 7 ? 7 : i)), child: children[i]),
       ],
     );
     if (onRefresh == null) return list;
