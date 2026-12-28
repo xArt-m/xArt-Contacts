@@ -6,7 +6,7 @@ import 'i18n.dart';
 import 'theme.dart';
 
 enum OpKind { none, create, delete }
-enum OpPhase { idle, running, done, stopped, error }
+enum OpPhase { idle, running, paused, done, stopped, error }
 
 /// Snapshot of the running / last operation. The capsule and pages listen to [AppState.op].
 class OpState {
@@ -18,6 +18,10 @@ class OpState {
   final int elapsedMs;
   final int startedAtMs; // epoch ms when this op started (0 = unknown)
   final String message;
+
+  /// Logical indexes that failed in the last create (for Retry-Failed). Range mode:
+  /// indexes into the range. List mode: positions into the imported list.
+  final List<int> failedIndexes;
   const OpState(
       {this.kind = OpKind.none,
       this.phase = OpPhase.idle,
@@ -31,8 +35,10 @@ class OpState {
       this.instantRate = 0,
       this.elapsedMs = 0,
       this.startedAtMs = 0,
-      this.message = ''});
-  bool get running => phase == OpPhase.running;
+      this.message = '',
+      this.failedIndexes = const []});
+  bool get running => phase == OpPhase.running || phase == OpPhase.paused;
+  bool get paused => phase == OpPhase.paused;
 
   /// Contacts whose outcome is not decided yet.
   int get pending => (total - processed).clamp(0, total);
@@ -58,7 +64,8 @@ class OpState {
           double? instantRate,
           int? elapsedMs,
           int? startedAtMs,
-          String? message}) =>
+          String? message,
+          List<int>? failedIndexes}) =>
       OpState(
         kind: kind ?? this.kind,
         phase: phase ?? this.phase,
@@ -73,6 +80,7 @@ class OpState {
         elapsedMs: elapsedMs ?? this.elapsedMs,
         startedAtMs: startedAtMs ?? this.startedAtMs,
         message: message ?? this.message,
+        failedIndexes: failedIndexes ?? this.failedIndexes,
       );
 }
 
@@ -145,6 +153,13 @@ class AppState extends ChangeNotifier {
   bool lite = false;
   bool haptics = true;
   bool confirmCreate = true;
+  bool ultraFast = false; // skip the display-name row when inserting (max speed mode)
+  // Retry-Failed spec of the last create (range mode or list mode)
+  String _retryMode = 'range';
+  String _retryPhone = '';
+  String _retryName = '';
+  List<String> _retryNumbers = const [];
+  List<String> _retryNames = const [];
   String lastPhone = '', lastName = '', lastCount = '10000';
   bool booted = false;
 
@@ -156,6 +171,7 @@ class AppState extends ChangeNotifier {
     lite = p.getBool('lite') ?? false;
     haptics = p.getBool('haptics') ?? true;
     confirmCreate = p.getBool('confirmCreate') ?? true;
+    ultraFast = p.getBool('ultraFast') ?? false;
     lastPhone = p.getString('lastPhone') ?? '';
     lastName = p.getString('lastName') ?? '';
     lastCount = p.getString('lastCount') ?? '10000';
@@ -213,6 +229,8 @@ class AppState extends ChangeNotifier {
       haptics = v;
     } else if (k == 'confirmCreate') {
       confirmCreate = v;
+    } else if (k == 'ultraFast') {
+      ultraFast = v;
     }
     await _save(k, v);
     notifyListeners();
@@ -245,10 +263,13 @@ class AppState extends ChangeNotifier {
     _setOp(OpState(kind: OpKind.create, phase: OpPhase.running, total: count, startedAtMs: DateTime.now().millisecondsSinceEpoch));
     try {
       if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
-      final r = await Bridge.create(phone: phone, name: name, count: count, batchId: 'xart_${DateTime.now().microsecondsSinceEpoch}', allowDuplicates: allowDuplicates);
+      _retryMode = 'range';
+      _retryPhone = phone;
+      _retryName = name;
+      final r = await Bridge.create(phone: phone, name: name, count: count, batchId: 'xart_${DateTime.now().microsecondsSinceEpoch}', allowDuplicates: allowDuplicates, skipNameRow: ultraFast);
       _setOp(op.value.copy(
         phase: r.error != null ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done),
-        created: r.i('created'), skipped: r.i('skipped'), failed: r.i('failed'), processed: r.i('processed'), rate: r.d('rate'), instantRate: r.d('instantRate'), elapsedMs: r.i('elapsedMs'), message: r.error ?? '',
+        created: r.i('created'), skipped: r.i('skipped'), failed: r.i('failed'), processed: r.i('processed'), rate: r.d('rate'), instantRate: r.d('instantRate'), elapsedMs: r.i('elapsedMs'), message: r.error ?? '', failedIndexes: r.listInts('failedIndexes'),
       ));
       buzz(true);
     } on PlatformException catch (e) {
@@ -267,8 +288,166 @@ class AppState extends ChangeNotifier {
       final r = phone == null ? await Bridge.deleteCreated() : await Bridge.deleteRange(phone, count);
       _setOp(op.value.copy(
         phase: r.error != null ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done),
-        deleted: r.i('deleted'), failed: r.i('remaining'), processed: r.i('requested'), total: r.i('requested'), rate: r.d('rate'), instantRate: r.d('instantRate'), elapsedMs: r.i('elapsedMs'), message: r.error ?? ((r.m['method'] as String?) ?? ''),
+        deleted: r.i('deleted'), failed: r.i('remaining'), processed: r.i('requested'), total: r.i('requested'), rate: r.d('rate'), instantRate: r.d('instantRate'), elapsedMs: r.i('elapsedMs'), message: r.error ?? ((r.m['method'] as String?) ?? ''), failedIndexes: const [],
       ));
+      buzz(true);
+    } on PlatformException catch (e) {
+      _setOp(op.value.copy(phase: OpPhase.error, message: e.code == 'permission' ? 'perm' : (e.message ?? '')));
+    } catch (e) {
+      _setOp(op.value.copy(phase: OpPhase.error, message: '$e'));
+    }
+    refreshCount();
+  }
+
+  /// Pause/resume the native engine. Local phase flips instantly; the native
+  /// worker blocks between batches while paused (counter freezes, resumes exactly).
+  Future<void> togglePause() async {
+    final o = op.value;
+    if (!o.running) return;
+    final target = !o.paused;
+    _setOp(o.copy(phase: target ? OpPhase.paused : OpPhase.running));
+    try {
+      await Bridge.setPaused(target);
+    } catch (_) {}
+  }
+
+  /// Runs [runChunk] over [total] items in chunks, chaining the native global
+  /// counters (base*) so progress/final numbers are for the whole logical op.
+  Future<({int created, int skipped, int failed, List<int> failedIndexes, String? error, bool stopped, int elapsedMs, double rate})> _runChunkedCreate({
+    required int total,
+    required int chunkSize,
+    required Future<OpResult> Function(int start, int end, int baseC, int baseS, int baseF) runChunk,
+    required int Function(int failedIndex, int chunkStart) mapFailed,
+  }) async {
+    var baseC = 0, baseS = 0, baseF = 0;
+    final failedAll = <int>[];
+    String? err;
+    var stopped = false;
+    final sw = Stopwatch()..start();
+    for (var start = 0; start < total; start += chunkSize) {
+      final end = (start + chunkSize > total) ? total : start + chunkSize;
+      final r = await runChunk(start, end, baseC, baseS, baseF);
+      baseC = r.i('created');
+      baseS = r.i('skipped');
+      baseF = r.i('failed');
+      for (final fi in r.listInts('failedIndexes')) {
+        failedAll.add(mapFailed(fi, start));
+      }
+      err = r.error;
+      stopped = r.stopped;
+      if (stopped) break;
+    }
+    sw.stop();
+    final elapsed = sw.elapsedMilliseconds;
+    return (
+      created: baseC,
+      skipped: baseS,
+      failed: baseF,
+      failedIndexes: failedAll,
+      error: err,
+      stopped: stopped,
+      elapsedMs: elapsed,
+      rate: elapsed > 0 ? baseC * 1000.0 / elapsed : 0
+    );
+  }
+
+  void _finishCreateOp(dynamic res) {
+    _setOp(op.value.copy(
+      phase: res.error != null ? OpPhase.error : (res.stopped ? OpPhase.stopped : OpPhase.done),
+      created: res.created,
+      skipped: res.skipped,
+      failed: res.failed,
+      processed: res.created + res.skipped + res.failed,
+      rate: res.rate,
+      instantRate: 0,
+      elapsedMs: res.elapsedMs,
+      message: res.error ?? '',
+      failedIndexes: res.failedIndexes,
+    ));
+  }
+
+  /// Create from an explicit imported list ( chunked at 2000 per native call).
+  Future<void> runCreateFromList(List<String> numbers, List<String> names) async {
+    if (op.value.running || numbers.isEmpty) return;
+    _retryMode = 'list';
+    _retryNumbers = List<String>.of(numbers);
+    _retryNames = List<String>.of(names);
+    _retryPhone = '';
+    _retryName = '';
+    _setOp(OpState(kind: OpKind.create, phase: OpPhase.running, total: numbers.length, startedAtMs: DateTime.now().millisecondsSinceEpoch));
+    try {
+      if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
+      final res = await _runChunkedCreate(
+        total: numbers.length,
+        chunkSize: 2000,
+        runChunk: (s, e, bC, bS, bF) => Bridge.createFromList(
+          numbers: numbers.sublist(s, e),
+          names: names.sublist(s, e),
+          batchId: 'xart_${DateTime.now().microsecondsSinceEpoch}_$s',
+          skipNameRow: ultraFast,
+          seqTotal: numbers.length,
+          baseCreated: bC,
+          baseSkipped: bS,
+          baseFailed: bF,
+        ),
+        mapFailed: (fi, s) => fi + s,
+      );
+      _finishCreateOp(res);
+      buzz(true);
+    } on PlatformException catch (e) {
+      _setOp(op.value.copy(phase: OpPhase.error, message: e.code == 'permission' ? 'perm' : (e.message ?? '')));
+    } catch (e) {
+      _setOp(op.value.copy(phase: OpPhase.error, message: '$e'));
+    }
+    refreshCount();
+  }
+
+  /// Re-runs only the indexes that failed in the last create (range or list mode).
+  Future<void> retryFailed() async {
+    final prev = op.value;
+    if (prev.running || prev.kind != OpKind.create || prev.failedIndexes.isEmpty) return;
+    final targets = List<int>.of(prev.failedIndexes);
+    _setOp(OpState(kind: OpKind.create, phase: OpPhase.running, total: targets.length, startedAtMs: DateTime.now().millisecondsSinceEpoch));
+    try {
+      if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
+      final dynamic res;
+      if (_retryMode == 'list') {
+        final subNumbers = [for (final p in targets) _retryNumbers[p]];
+        final subNames = [for (final p in targets) (_retryNames.length > p ? _retryNames[p] : '')];
+        res = await _runChunkedCreate(
+          total: targets.length,
+          chunkSize: 2000,
+          runChunk: (s, e, bC, bS, bF) => Bridge.createFromList(
+            numbers: subNumbers.sublist(s, e),
+            names: subNames.sublist(s, e),
+            batchId: 'xart_retry_${DateTime.now().microsecondsSinceEpoch}_$s',
+            skipNameRow: ultraFast,
+            seqTotal: targets.length,
+            baseCreated: bC,
+            baseSkipped: bS,
+            baseFailed: bF,
+          ),
+          mapFailed: (fi, s) => targets[s + fi],
+        );
+      } else {
+        res = await _runChunkedCreate(
+          total: targets.length,
+          chunkSize: 5000,
+          runChunk: (s, e, bC, bS, bF) => Bridge.createIndexes(
+            phone: _retryPhone,
+            name: _retryName,
+            indexes: targets.sublist(s, e),
+            batchId: 'xart_retry_${DateTime.now().microsecondsSinceEpoch}_$s',
+            skipNameRow: ultraFast,
+            seqTotal: targets.length,
+            baseCreated: bC,
+            baseSkipped: bS,
+            baseFailed: bF,
+          ),
+          mapFailed: (fi, s) => fi,
+        );
+      }
+      _finishCreateOp(res);
       buzz(true);
     } on PlatformException catch (e) {
       _setOp(op.value.copy(phase: OpPhase.error, message: e.code == 'permission' ? 'perm' : (e.message ?? '')));

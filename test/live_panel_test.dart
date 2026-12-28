@@ -62,4 +62,14 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     expect(done, 1);
   });
+
+  testWidgets('paused panel shows Resume button', (t) async {
+    const o = OpState(kind: OpKind.create, phase: OpPhase.paused, total: 10, processed: 3, created: 3);
+    var toggles = 0;
+    await t.pumpWidget(wrap(LiveOpPanel(op: o, kind: OpKind.create, onPauseToggle: () => toggles++)));
+    await t.pump();
+    expect(find.text('ادامه'), findsOneWidget); // resume (fa default)
+    await t.tap(find.text('ادامه'));
+    expect(toggles, 1);
+  });
 }

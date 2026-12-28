@@ -37,7 +37,7 @@ class _OpCapsuleState extends State<OpCapsule> {
     if (p == _last) return;
     _last = p;
     _t?.cancel();
-    if (p == OpPhase.running) {
+    if (p == OpPhase.running || p == OpPhase.paused) {
       setState(() => panel = 'op');
     } else if (p != OpPhase.idle) {
       setState(() => panel = 'op');
@@ -136,7 +136,7 @@ class _OpCapsuleState extends State<OpCapsule> {
           final done = o.phase == OpPhase.done, stopped = o.phase == OpPhase.stopped, err = o.phase == OpPhase.error;
           final col = o.running ? C.warn : (err ? C.err : C.ok);
           final frac = o.total > 0 ? (o.processed / o.total).clamp(0.0, 1.0) : 0.0;
-          final title = o.running ? (isCreate ? 'creating'.tr : 'deleting'.tr) : (err ? 'op_error'.tr : (stopped ? 'op_stopped'.tr : 'op_done'.tr));
+          final title = o.paused ? 'paused'.tr : (o.running ? (isCreate ? 'creating'.tr : 'deleting'.tr) : (err ? 'op_error'.tr : (stopped ? 'op_stopped'.tr : 'op_done'.tr)));
           return FrostBox(
             radius: 26,
             accent: col,
@@ -162,7 +162,14 @@ class _OpCapsuleState extends State<OpCapsule> {
               ),
               if (err && o.message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(o.message == 'perm' ? 'perm_denied'.tr : o.message, style: const TextStyle(color: C.err, fontSize: 12))),
               if (err && o.message.startsWith('blocked')) ...[const SizedBox(height: 10), GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings)],
-              if (o.running) ...[const SizedBox(height: 12), GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: app.stop)],
+              if (o.running) ...[
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: GlassButton(label: o.paused ? 'resume'.tr : 'pause'.tr, icon: o.paused ? Icons.play_arrow_rounded : Icons.pause_rounded, color: C.cyan, onPressed: app.togglePause)),
+                  const SizedBox(width: 10),
+                  Expanded(child: GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: app.stop)),
+                ]),
+              ],
               if (done || stopped || err) Padding(padding: const EdgeInsets.only(top: 6), child: Align(alignment: AlignmentDirectional.centerEnd, child: Pressable(onTap: () => setState(() => panel = ''), child: Text('close'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w700))))),
             ]),
           );

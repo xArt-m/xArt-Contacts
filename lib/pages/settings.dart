@@ -5,8 +5,8 @@ import '../core/state.dart';
 import '../core/theme.dart';
 import '../ui/widgets.dart';
 
-const String kVersion = '4.1.0';
-const int kBuildNo = 5;
+const String kVersion = '4.3.0';
+const int kBuildNo = 7;
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -62,6 +62,7 @@ class SettingsPage extends StatelessWidget {
               _sw('lite_mode'.tr, 'lite_sub'.tr, app.lite, (v) => app.setFlag('lite', v)),
               _sw('haptics'.tr, null, app.haptics, (v) => app.setFlag('haptics', v)),
               _sw('confirm_create_setting'.tr, null, app.confirmCreate, (v) => app.setFlag('confirmCreate', v)),
+              _sw('ultra_fast'.tr, 'ultra_fast_sub'.tr, app.ultraFast, (v) => app.setFlag('ultraFast', v)),
               const SizedBox(height: 8),
               Text('language'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 10),

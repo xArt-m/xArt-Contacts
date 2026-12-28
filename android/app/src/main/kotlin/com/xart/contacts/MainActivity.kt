@@ -1,6 +1,10 @@
 package com.xart.contacts
 
 import android.Manifest
+import android.app.AppOpsManager
+import android.os.Build
+import android.os.Debug
+import android.os.Process
 import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.Intent
@@ -54,6 +58,20 @@ import kotlin.math.roundToInt
  *     run. A failed batch is now split in half recursively until the offending
  *     contact is isolated and counted as failed; the run continues.
  */
+/** Standalone last-10-digits key (used by nested TodoSource implementations). */
+private fun standalonePhoneKey(raw: String): Long? {
+    var value = 0L
+    var seenAny = false
+    for (i in raw.indices) {
+        val c = raw[i]
+        if (c in '0'..'9') {
+            seenAny = true
+            value = (value * 10 + (c - '0')) % 10000000000L
+        }
+    }
+    return if (seenAny) value else null
+}
+
 class MainActivity : FlutterActivity() {
     private val channelName = "com.xart.contacts/native"
     private val executor = Executors.newSingleThreadExecutor()
@@ -61,6 +79,7 @@ class MainActivity : FlutterActivity() {
     private var permissionResult: MethodChannel.Result? = null
     private val permissionCode = 7401
     private val cancelRequested = AtomicBoolean(false)
+    private val pauseRequested = AtomicBoolean(false)
     private val maxContactsPerRequest = 100000
     private val maxRangeDelete = 100000
     private val markerPrefix = "xArtContacts:"
@@ -90,12 +109,67 @@ class MainActivity : FlutterActivity() {
                     val count = call.argument<Int>("count") ?: 0
                     val batchId = call.argument<String>("batchId") ?: UUID.randomUUID().toString()
                     val allowDup = call.argument<Boolean>("allowDuplicates") ?: false
+                    val skipName = call.argument<Boolean>("skipNameRow") ?: false
                     if (!phone.matches(Regex("\\d{7,15}")) || name.length > 60 || count !in 1..maxContactsPerRequest) {
                         result.error("invalid_args", "Invalid contact generation arguments", null); return@setMethodCallHandler
                     }
-                    runJob(result) { createJob(phone, name, count, batchId, allowDup) }
+                    runJob(result) { createJob(phone, name, count, batchId, allowDup, skipName) }
                 }
-                "stopCreation" -> { cancelRequested.set(true); result.success(true) }
+                "stopCreation" -> { cancelRequested.set(true); pauseRequested.set(false); result.success(true) }
+                "setPaused" -> {
+                    val paused = call.argument<Boolean>("paused") ?: false
+                    pauseRequested.set(paused)
+                    result.success(true)
+                }
+                "createContactsIdx" -> {
+                    if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
+                    val phone = call.argument<String>("startPhone") ?: ""
+                    val name = call.argument<String>("baseName") ?: ""
+                    val allowDup = call.argument<Boolean>("allowDuplicates") ?: false
+                    val skipName = call.argument<Boolean>("skipNameRow") ?: false
+                    val batchId = call.argument<String>("batchId") ?: UUID.randomUUID().toString()
+                    val rawIdx = call.argument<List<*>>("indexes") ?: emptyList<Any>()
+                    val indexes = rawIdx.mapNotNull { (it as? Number)?.toLong() }
+                    val seqTotal = call.argument<Int>("seqTotal") ?: 0
+                    val baseC = call.argument<Int>("baseCreated") ?: 0
+                    val baseS = call.argument<Int>("baseSkipped") ?: 0
+                    val baseF = call.argument<Int>("baseFailed") ?: 0
+                    if (!phone.matches(Regex("\\d{7,15}")) || name.length > 60 || indexes.isEmpty() || indexes.size > maxContactsPerRequest) {
+                        result.error("invalid_args", "Invalid index list", null); return@setMethodCallHandler
+                    }
+                    runJob(result) {
+                        val first = phone.toLongOrNull() ?: throw IllegalArgumentException("Phone number is out of range")
+                        createEngine(IndexTodo(first, phone.length, indexes, name.trim()), batchId, allowDup, skipName, false, seqTotal, baseC, baseS, baseF)
+                    }
+                }
+                "createFromList" -> {
+                    if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
+                    val allowDup = call.argument<Boolean>("allowDuplicates") ?: false
+                    val skipName = call.argument<Boolean>("skipNameRow") ?: false
+                    val batchId = call.argument<String>("batchId") ?: UUID.randomUUID().toString()
+                    val numbers = (call.argument<List<*>>("numbers") ?: emptyList<Any>()).mapNotNull { (it as? String)?.filter { c -> c.isDigit() } }
+                    val names = (call.argument<List<*>>("names") ?: emptyList<Any>()).map { (it as? String) ?: "" }
+                    val seqTotal = call.argument<Int>("seqTotal") ?: 0
+                    val baseC = call.argument<Int>("baseCreated") ?: 0
+                    val baseS = call.argument<Int>("baseSkipped") ?: 0
+                    val baseF = call.argument<Int>("baseFailed") ?: 0
+                    if (numbers.isEmpty() || numbers.size > 20000 || !numbers.all { it.matches(Regex("\\d{7,15}")) }) {
+                        result.error("invalid_args", "Invalid number list", null); return@setMethodCallHandler
+                    }
+                    runJob(result) { createEngine(ListTodo(numbers, names, ""), batchId, allowDup, skipName, false, seqTotal, baseC, baseS, baseF) }
+                }
+                "listHistory" -> {
+                    if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
+                    runJob(result) { listHistory() }
+                }
+                "benchmark" -> {
+                    if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
+                    val phone = call.argument<String>("startPhone") ?: ""
+                    val count = call.argument<Int>("count") ?: 0
+                    val skipName = call.argument<Boolean>("skipNameRow") ?: false
+                    if (!phone.matches(Regex("\\d{7,15}")) || count !in 1..maxContactsPerRequest) { result.error("invalid_args", "Invalid benchmark range", null); return@setMethodCallHandler }
+                    runJob(result) { benchmarkJob(phone, count, skipName) }
+                }
                 "previewCreate" -> {
                     if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
                     val phone = call.argument<String>("startPhone") ?: ""
@@ -131,7 +205,7 @@ class MainActivity : FlutterActivity() {
                     val del = call.method == "deleteRange"
                     runJob(result) {
                         val found = idsForRange(phone, count)
-                        if (del) deleteJob(found.map { it.first }, false, found.map { it.second })
+                        if (del) deleteJob(found.map { it.first }, false, found.associate { it.first to it.second })
                         else mapOf("count" to found.size)
                     }
                 }
@@ -148,6 +222,7 @@ class MainActivity : FlutterActivity() {
     private fun runJob(result: MethodChannel.Result, job: () -> Map<String, Any?>) {
         if (executor.isShutdown) { result.error("unavailable", "Worker unavailable", null); return }
         cancelRequested.set(false)
+        pauseRequested.set(false)
         runOnUiThread { window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         executor.execute {
             try {
@@ -223,17 +298,56 @@ class MainActivity : FlutterActivity() {
         return found
     }
 
-    /** Keys of [targets] present in the permanent local history ( survives deletion). */
+    /**
+     * History log format (v2): `phone|epochMs|rawId|STATUS` per line, append-only.
+     * Legacy v1 lines are a bare phone number (status PREVIOUS). Latest line per
+     * number wins. The phone is always field 0, so key parsing never sees the
+     * timestamp/id digits. Statuses: CREATED, DELETED, FAILED, PREVIOUS.
+     */
+    private fun historyPhoneOf(line: String): String = line.substringBefore('|').trim()
+
     private fun historyTargetKeys(targets: HashSet<Long>): HashSet<Long> {
         val found = HashSet<Long>()
         if (targets.isEmpty() || !historyFile.exists()) return found
         try {
             historyFile.forEachLine { line ->
-                val k = numberKeyLong(line.trim())
+                val k = numberKeyLong(historyPhoneOf(line))
                 if (k != null && targets.contains(k)) found.add(k)
             }
         } catch (_: Exception) { }
         return found
+    }
+
+    private data class HistEntry(val phone: String, val status: String, val epochMs: Long)
+
+    /** Latest history entry per key (optionally restricted to [targets]). */
+    private fun historyLatest(targets: HashSet<Long>?): HashMap<Long, HistEntry> {
+        val out = HashMap<Long, HistEntry>()
+        if (!historyFile.exists()) return out
+        try {
+            historyFile.forEachLine { raw ->
+                val line = raw.trim()
+                if (line.isEmpty()) return@forEachLine
+                val parts = line.split('|')
+                val phone = parts[0].trim()
+                val k = numberKeyLong(phone) ?: return@forEachLine
+                if (targets != null && !targets.contains(k)) return@forEachLine
+                val epoch = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+                val status = parts.getOrNull(3)?.trim()?.uppercase() ?: "PREVIOUS"
+                out[k] = HistEntry(phone, status, epoch)
+            }
+        } catch (_: Exception) { }
+        return out
+    }
+
+    private fun histLine(phone: String, rawId: String, status: String, epochMs: Long): String =
+        "$phone|$epochMs|$rawId|$status"
+
+    /** Blocks the worker (never the UI) while the user has paused; wakes instantly on stop. */
+    private fun waitIfPaused() {
+        while (pauseRequested.get() && !cancelRequested.get()) {
+            try { Thread.sleep(30) } catch (_: InterruptedException) { break }
+        }
     }
 
     private fun openAppendWriter(file: File): BufferedWriter? = try {
@@ -366,20 +480,82 @@ class MainActivity : FlutterActivity() {
     private fun nowMs() = System.nanoTime() / 1_000_000L
 
     // ------------------------------------------------------------------ create
-    private data class Entry(val index: Int, val phone: String, val key: Long)
+    private data class Entry(val index: Int, val phone: String, val key: Long, val name: String)
 
-    private fun createJob(startPhone: String, baseName: String, count: Int, batchId: String, allowDuplicates: Boolean): Map<String, Any?> {
-        val startedNs = System.nanoTime()
+    /** A stream of contacts to create. Range mode computes on the fly (no big lists);
+     *  index/list modes back Retry-Failed and Import. */
+    private abstract class TodoSource {
+        abstract val size: Int
+        abstract fun phoneAt(pos: Int): String
+        abstract fun keyAt(pos: Int): Long
+        abstract fun nameAt(pos: Int): String
+        abstract fun logicalIndex(pos: Int): Int
+    }
+
+    private class RangeTodo(val first: Long, val len: Int, override val size: Int, val baseName: String) : TodoSource() {
+        override fun phoneAt(pos: Int) = (first + pos).toString().padStart(len, '0')
+        override fun keyAt(pos: Int) = (first + pos) % 10000000000L
+        override fun nameAt(pos: Int): String = if (baseName.isEmpty()) "xArt Contact ${pos + 1}" else if (pos == 0) baseName else "$baseName ${pos + 1}"
+        override fun logicalIndex(pos: Int) = pos
+    }
+
+    private class IndexTodo(val first: Long, val len: Int, val indexes: List<Long>, val baseName: String) : TodoSource() {
+        override val size get() = indexes.size
+        override fun phoneAt(pos: Int) = (first + indexes[pos]).toString().padStart(len, '0')
+        override fun keyAt(pos: Int) = (first + indexes[pos]) % 10000000000L
+        override fun nameAt(pos: Int): String {
+            val i = indexes[pos].toInt()
+            return if (baseName.isEmpty()) "xArt Contact ${i + 1}" else if (i == 0) baseName else "$baseName ${i + 1}"
+        }
+        override fun logicalIndex(pos: Int) = indexes[pos].toInt()
+    }
+
+    private class ListTodo(val numbers: List<String>, val names: List<String>, val baseName: String) : TodoSource() {
+        val keys: LongArray = LongArray(numbers.size) { standalonePhoneKey(numbers[it]) ?: -1L }
+        override val size get() = numbers.size
+        override fun phoneAt(pos: Int) = numbers[pos]
+        override fun keyAt(pos: Int) = keys[pos]
+        override fun nameAt(pos: Int): String {
+            val n = names.getOrNull(pos)?.trim().orEmpty()
+            if (n.isNotEmpty()) return n
+            return if (baseName.isEmpty()) "xArt Contact ${pos + 1}" else if (pos == 0) baseName else "$baseName ${pos + 1}"
+        }
+        override fun logicalIndex(pos: Int) = pos
+    }
+
+    private fun createJob(startPhone: String, baseName: String, count: Int, batchId: String, allowDuplicates: Boolean, skipNameRow: Boolean = false): Map<String, Any?> {
         val first = startPhone.toLongOrNull() ?: throw IllegalArgumentException("Phone number is out of range")
         val max = "9".repeat(startPhone.length).toLong()
         if (first + count - 1 > max) throw IllegalArgumentException("Generated phone number exceeds input length")
+        return createEngine(RangeTodo(first, startPhone.length, count, baseName.trim()), batchId, allowDuplicates, skipNameRow, false, 0, 0, 0, 0)
+    }
+
+    /**
+     * Unified creation engine (range / indexes / explicit list).
+     * [seqTotal]/[base*] let Dart chain several calls (retry chunks, import chunks)
+     * into one logical operation with globally consistent counters.
+     */
+    private fun createEngine(
+        source: TodoSource,
+        batchId: String,
+        allowDuplicates: Boolean,
+        skipNameRow: Boolean,
+        quiet: Boolean,
+        seqTotal: Int,
+        baseCreated: Int,
+        baseSkipped: Int,
+        baseFailed: Int
+    ): Map<String, Any?> {
+        val startedNs = System.nanoTime()
+        val steps = source.size
+        val globalTotal = if (seqTotal > 0) seqTotal else steps
+        val baseProcessed = baseCreated + baseSkipped + baseFailed
         val marker = "$markerPrefix$batchId"
-        val trimmedName = baseName.trim()
 
         // ---- prep phase (measured separately): target keys + device scan + history scan
         val prepStartNs = System.nanoTime()
         val targets = HashSet<Long>()
-        for (i in 0 until count) targets.add((first + i) % 10000000000L)
+        for (pos in 0 until steps) targets.add(source.keyAt(pos))
         val seen = HashSet<Long>()
         seen.addAll(existingTargetKeys(targets))
         seen.addAll(historyTargetKeys(targets))
@@ -393,32 +569,38 @@ class MainActivity : FlutterActivity() {
         var maxBatchMs = 0L
         var useNote = false
         var markerChecked = false
+        val failedIndexes = ArrayList<Int>()
         val rate = RateTracker()
         val rawSyncUri = syncUri(ContactsContract.RawContacts.CONTENT_URI)
         val dataSyncUri = syncUri(ContactsContract.Data.CONTENT_URI)
 
         fun snapshot(): Map<String, Any?> {
             val elapsed = (System.nanoTime() - startedNs) / 1_000_000.0
-            val now = nowMs()
+            val gProcessed = baseProcessed + processed
             return mapOf(
-                "created" to created, "skipped" to skipped, "failed" to failed,
-                "processed" to processed, "total" to count,
-                "pending" to (count - processed).coerceAtLeast(0),
+                "created" to (baseCreated + created), "skipped" to (baseSkipped + skipped), "failed" to (baseFailed + failed),
+                "processed" to gProcessed, "total" to globalTotal,
+                "pending" to (globalTotal - gProcessed).coerceAtLeast(0),
                 "rate" to if (elapsed > 0) created * 1000.0 / elapsed else 0.0,
-                "instantRate" to rate.instant(now),
-                "elapsedMs" to elapsed.toLong()
+                "instantRate" to rate.instant(nowMs()),
+                "elapsedMs" to elapsed.toLong(),
+                "paused" to pauseRequested.get()
             )
+        }
+
+        fun postEvents(events: List<Map<String, Any?>>) {
+            if (!quiet) postProgressEvents("creationProgress", events)
         }
 
         val idsWriter = openAppendWriter(idsFile)
         val histWriter = openAppendWriter(historyFile)
         try {
             fun buildOps(entries: List<Entry>): Pair<ArrayList<ContentProviderOperation>, IntArray> {
-                val ops = ArrayList<ContentProviderOperation>(entries.size * if (useNote) 4 else 3)
+                val perEntry = (if (skipNameRow) 2 else 3) + if (useNote) 1 else 0
+                val ops = ArrayList<ContentProviderOperation>(entries.size * perEntry)
                 val rawIndexes = IntArray(entries.size)
                 for (j in entries.indices) {
                     val e = entries[j]
-                    val name = if (trimmedName.isEmpty()) "xArt Contact ${e.index + 1}" else if (e.index == 0) trimmedName else "$trimmedName ${e.index + 1}"
                     val rawIndex = ops.size
                     rawIndexes[j] = rawIndex
                     ops.add(
@@ -427,15 +609,18 @@ class MainActivity : FlutterActivity() {
                             .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
                             .withValue(ContactsContract.RawContacts.AGGREGATION_MODE, ContactsContract.RawContacts.AGGREGATION_MODE_DISABLED)
                             .withValue(ContactsContract.RawContacts.SOURCE_ID, marker)
+                            .withYieldAllowed(false)
                             .build()
                     )
-                    ops.add(
-                        ContentProviderOperation.newInsert(dataSyncUri)
-                            .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                            .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
-                            .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
-                            .build()
-                    )
+                    if (!skipNameRow) {
+                        ops.add(
+                            ContentProviderOperation.newInsert(dataSyncUri)
+                                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+                                .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, e.name)
+                                .build()
+                        )
+                    }
                     ops.add(
                         ContentProviderOperation.newInsert(dataSyncUri)
                             .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
@@ -460,15 +645,18 @@ class MainActivity : FlutterActivity() {
             /** Inserts [entries]; on failure splits in half recursively so one bad contact never aborts the run. */
             fun process(entries: List<Entry>) {
                 if (entries.isEmpty() || cancelRequested.get()) return
+                waitIfPaused()
+                if (cancelRequested.get()) return
                 val (ops, rawIndexes) = buildOps(entries)
                 val batchStartNs = System.nanoTime()
                 try {
                     val results = contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
                     val batchMs = (System.nanoTime() - batchStartNs) / 1_000_000L
                     batches++; insertMsTotal += batchMs; if (batchMs > maxBatchMs) maxBatchMs = batchMs
+                    val epoch = System.currentTimeMillis()
                     val events = ArrayList<Map<String, Any?>>(entries.size)
                     val newIds = ArrayList<String>()
-                    val newHistory = ArrayList<String>()
+                    val histLines = ArrayList<String>()
                     for (j in entries.indices) {
                         val e = entries[j]
                         val uri = results.getOrNull(rawIndexes[j])?.uri
@@ -476,17 +664,20 @@ class MainActivity : FlutterActivity() {
                             created++; processed++
                             seen.add(e.key)
                             rate.add(nowMs())
-                            uri.lastPathSegment?.let { newIds.add(it) }
-                            newHistory.add(e.phone)
+                            val seg = uri.lastPathSegment ?: "0"
+                            newIds.add(seg)
+                            histLines.add(histLine(e.phone, seg, "CREATED", epoch))
                         } else {
                             failed++; processed++; providerErrors++
+                            failedIndexes.add(e.index)
+                            histLines.add(histLine(e.phone, "0", "FAILED", epoch))
                         }
                         events.add(snapshot())
                     }
-                    // ids + history are flushed per confirmed batch (never per contact file opens)
+                    // ids + history are flushed per confirmed batch (never per-contact file opens)
                     writeLines(idsWriter, newIds)
-                    writeLines(histWriter, newHistory)
-                    postProgressEvents("creationProgress", events)
+                    writeLines(histWriter, histLines)
+                    postEvents(events)
                     if (!markerChecked) {
                         // Some ROMs drop SOURCE_ID: verify once and fall back to a Note marker for the rest.
                         markerChecked = true
@@ -502,7 +693,9 @@ class MainActivity : FlutterActivity() {
                     error = ex.message ?: "Contact provider error"
                     if (entries.size == 1) {
                         failed++; processed++
-                        postProgressEvents("creationProgress", listOf(snapshot()))
+                        failedIndexes.add(entries[0].index)
+                        writeLines(histWriter, listOf(histLine(entries[0].phone, "0", "FAILED", System.currentTimeMillis())))
+                        postEvents(listOf(snapshot()))
                         return
                     }
                     val mid = entries.size / 2
@@ -512,35 +705,37 @@ class MainActivity : FlutterActivity() {
             }
 
             var cursor = 0
-            var batchSize = 10
+            var batchSize = 50
             var emaPerContactMs = 0.0
-            while (cursor < count && !cancelRequested.get()) {
+            while (cursor < steps && !cancelRequested.get()) {
+                waitIfPaused()
+                if (cancelRequested.get()) break
                 // assemble the next adaptive batch; duplicate outcomes are known right here, emit them now (+1 each)
                 val entries = ArrayList<Entry>()
                 val skipEvents = ArrayList<Map<String, Any?>>()
-                while (entries.size < batchSize && cursor < count && !cancelRequested.get()) {
-                    val index = cursor++
-                    val phone = (first + index).toString().padStart(startPhone.length, '0')
-                    val key = (first + index) % 10000000000L
+                while (entries.size < batchSize && cursor < steps && !cancelRequested.get()) {
+                    val pos = cursor++
+                    val phone = source.phoneAt(pos)
+                    val key = source.keyAt(pos)
                     if (!allowDuplicates && seen.contains(key)) {
                         skipped++; processed++
                         skipEvents.add(snapshot())
                         continue
                     }
-                    entries.add(Entry(index, phone, key))
+                    entries.add(Entry(source.logicalIndex(pos), phone, key, source.nameAt(pos)))
                 }
-                if (skipEvents.isNotEmpty()) postProgressEvents("creationProgress", skipEvents)
+                if (skipEvents.isNotEmpty()) postEvents(skipEvents)
                 if (entries.isEmpty()) break
                 if (cancelRequested.get()) break
                 val batchStartNs = System.nanoTime()
                 process(entries)
                 val batchMs = (System.nanoTime() - batchStartNs) / 1_000_000.0
-                // adapt: aim for ~targetMs confirmation latency, clamp 5..100
+                // adapt: aim for ~400ms confirmation latency (throughput-first), clamp 10..250
                 val perContact = batchMs / entries.size.coerceAtLeast(1)
                 emaPerContactMs = if (emaPerContactMs == 0.0) perContact else 0.65 * emaPerContactMs + 0.35 * perContact
                 if (emaPerContactMs > 0) {
-                    val target = (createBatchTargetMs / emaPerContactMs).roundToInt()
-                    batchSize = target.coerceIn(createBatchMin, createBatchMax)
+                    val target = (400.0 / emaPerContactMs).roundToInt()
+                    batchSize = target.coerceIn(10, 250)
                 }
             }
         } finally {
@@ -549,13 +744,15 @@ class MainActivity : FlutterActivity() {
         }
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000.0
         val insertRate = if (insertMsTotal > 0) created * 1000.0 / insertMsTotal else 0.0
+        val gProcessed = baseProcessed + processed
         return mapOf(
-            "requested" to count, "created" to created, "skipped" to skipped, "duplicates" to skipped,
-            "failed" to failed, "processed" to processed,
-            "remaining" to (count - processed).coerceAtLeast(0), "pending" to (count - processed).coerceAtLeast(0),
+            "requested" to steps, "total" to globalTotal,
+            "created" to (baseCreated + created), "skipped" to (baseSkipped + skipped), "duplicates" to (baseSkipped + skipped),
+            "failed" to (baseFailed + failed), "processed" to gProcessed,
+            "remaining" to (globalTotal - gProcessed).coerceAtLeast(0), "pending" to (globalTotal - gProcessed).coerceAtLeast(0),
             "elapsedMs" to elapsedMs.toLong(), "prepMs" to prepMs, "insertMs" to insertMsTotal,
             "insertRate" to insertRate, "batches" to batches, "maxBatchMs" to maxBatchMs,
-            "providerErrors" to providerErrors,
+            "providerErrors" to providerErrors, "failedIndexes" to failedIndexes.toList(),
             "rate" to if (elapsedMs > 0) created * 1000.0 / elapsedMs else 0.0,
             "instantRate" to rate.instant(nowMs()),
             "stopped" to cancelRequested.get(), "error" to if (failed > 0) error else null
@@ -570,9 +767,12 @@ class MainActivity : FlutterActivity() {
         if (first + count - 1 > max) throw IllegalArgumentException("Generated phone number exceeds input length")
         val targets = HashSet<Long>()
         for (i in 0 until count) targets.add((first + i) % 10000000000L)
+        val deviceKeys = existingTargetKeys(targets)
+        val histKeys = historyTargetKeys(targets)
         val dupKeys = HashSet<Long>()
-        dupKeys.addAll(existingTargetKeys(targets))
-        dupKeys.addAll(historyTargetKeys(targets))
+        dupKeys.addAll(deviceKeys)
+        dupKeys.addAll(histKeys)
+        val historyOnly = histKeys.count { !deviceKeys.contains(it) }
         val samples = ArrayList<String>()
         var i = 0
         while (i < count && samples.size < 5) {
@@ -581,7 +781,27 @@ class MainActivity : FlutterActivity() {
             i++
         }
         val prepMs = (System.nanoTime() - prepStartNs) / 1_000_000L
-        return mapOf("requested" to count, "duplicates" to dupKeys.size, "samples" to samples, "prepMs" to prepMs)
+        return mapOf("requested" to count, "duplicates" to dupKeys.size, "historyDuplicates" to historyOnly, "samples" to samples, "prepMs" to prepMs)
+    }
+
+    /** Latest history entry per number (created / deleted / failed / legacy), newest first. */
+    private fun listHistory(): Map<String, Any?> {
+        val latest = historyLatest(null)
+        var cCreated = 0; var cDeleted = 0; var cFailed = 0; var cPrevious = 0
+        for (e in latest.values) {
+            when (e.status) {
+                "CREATED" -> cCreated++
+                "DELETED" -> cDeleted++
+                "FAILED" -> cFailed++
+                else -> cPrevious++
+            }
+        }
+        val items = latest.values.sortedByDescending { it.epochMs }.take(30000)
+            .map { mapOf("n" to it.phone, "s" to it.status, "t" to it.epochMs) }
+        return mapOf(
+            "total" to latest.size, "createdCount" to cCreated, "deletedCount" to cDeleted,
+            "failedCount" to cFailed, "previousCount" to cPrevious, "items" to items
+        )
     }
 
     private fun listCreated(): Map<String, Any?> {
@@ -610,21 +830,24 @@ class MainActivity : FlutterActivity() {
 
     // ------------------------------------------------------------------ delete
     /**
-     * Deletes the given raw contacts.
-     * Fast path: selection delete with caller_is_syncadapter on the raw URI, 500 ids
-     * per statement, 2 statements per transaction. Row counts returned by the
-     * provider are the confirmation — only partial statements are re-verified.
-     * Fallback stages run ONLY for ids that actually survive a stage:
-     *  1 selection+sync  2 selection  3 per-id+sync  4 per-id  5 aggregated Contact
-     * Every confirmed deletion emits its own +1 progress event, in order.
+     * Delete engine v3 — rebuilt from scratch around verification:
+     *  stage 1 direct selection delete (normal)      stage 2 direct selection delete (syncadapter)
+     *  stage 3 aggregated-Contact delete (normal)    stage 4 aggregated-Contact delete (syncadapter)
+     *  stage 5 per-id raw URI                        stage 6 per-id raw+sync URI
+     *  stage 7 per-id Lookup URI (contact id + lookup key)
+     * A stage runs ONLY for ids that survived the previous one. Provider row-counts
+     * are the per-chunk confirmation (re-verified by query whenever a count is
+     * partial), and the FINAL result is always a fresh re-query of the original
+     * ids: if a contact is still in the provider, it is reported as remaining —
+     * never as deleted. Every verified deletion emits its own +1 event.
      */
-    private fun deleteJob(ids: List<Long>, clearRecorded: Boolean, knownNumbers: List<String> = emptyList()): Map<String, Any?> {
+    private fun deleteJob(ids: List<Long>, clearRecorded: Boolean, knownNumberById: Map<Long, String> = emptyMap()): Map<String, Any?> {
         val startedNs = System.nanoTime()
         val total = ids.size
         val raw = ContactsContract.RawContacts.CONTENT_URI
         val rawSync = syncUri(raw)
-        val contactsSync = syncUri(ContactsContract.Contacts.CONTENT_URI)
         val contactsUri = ContactsContract.Contacts.CONTENT_URI
+        val contactsSync = syncUri(contactsUri)
         var deleted = 0
         var error: String? = null
         var providerErrors = 0
@@ -633,16 +856,13 @@ class MainActivity : FlutterActivity() {
         val used = ArrayList<String>()
         val rate = RateTracker()
 
-        // ---- prep: capture numbers into permanent history BEFORE anything is deleted
+        // ---- prep: capture numbers per id (history DELETED lines are written only for ids verified gone)
         val prepStartNs = System.nanoTime()
-        val histWriter = openAppendWriter(historyFile)
-        try {
-            val captured = LinkedHashSet<String>()
-            captured.addAll(knownNumbers.filter { it.isNotBlank() })
-            if (total > 0) captured.addAll(phoneNumbersOfRawIds(ids).values.filter { it.isNotBlank() })
-            writeLines(histWriter, captured.toList())
-        } finally {
-            try { histWriter?.close() } catch (_: Exception) { }
+        val numberById = HashMap<Long, String>(knownNumberById)
+        if (total > 0) {
+            for ((k, v) in phoneNumbersOfRawIds(ids)) {
+                if (v.isNotBlank() && !numberById.containsKey(k)) numberById[k] = v
+            }
         }
         val prepMs = (System.nanoTime() - prepStartNs) / 1_000_000L
 
@@ -654,7 +874,8 @@ class MainActivity : FlutterActivity() {
                 "pending" to (total - deleted).coerceAtLeast(0),
                 "rate" to if (elapsed > 0) deleted * 1000.0 / elapsed else 0.0,
                 "instantRate" to rate.instant(nowMs()),
-                "elapsedMs" to elapsed.toLong()
+                "elapsedMs" to elapsed.toLong(),
+                "paused" to pauseRequested.get()
             )
         }
 
@@ -670,73 +891,105 @@ class MainActivity : FlutterActivity() {
             postProgressEvents("deleteProgress", events)
         }
 
-        fun selectionStage(current: List<Long>, uri: Uri, col: String, label: String): List<Long> {
+        fun aliveSet(coll: Collection<Long>): HashSet<Long> = aliveRawIds(coll).toHashSet()
+
+        /** Direct ContentResolver.delete on RawContacts, 500 ids per statement. */
+        fun directRawStage(current: List<Long>, uri: Uri, label: String): List<Long> {
             val survivors = ArrayList<Long>()
-            val groups = current.chunked(deleteIdsPerStatement * deleteStatementsPerBatch)
+            if (current.isEmpty()) return survivors
+            val groups = current.chunked(500)
             var gi = 0
             while (gi < groups.size) {
-                val batch = groups[gi++]
+                val chunk = groups[gi++]
+                waitIfPaused()
                 if (cancelRequested.get()) {
-                    survivors.addAll(batch)
+                    survivors.addAll(chunk)
                     while (gi < groups.size) survivors.addAll(groups[gi++])
                     break
                 }
-                val chunks = batch.chunked(deleteIdsPerStatement)
-                val ops = ArrayList<ContentProviderOperation>(chunks.size)
-                for (c in chunks) ops.add(ContentProviderOperation.newDelete(uri).withSelection("$col IN (${c.joinToString(",")})", null).build())
-                val batchStartNs = System.nanoTime()
+                val sel = "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")})"
+                val b0 = System.nanoTime()
                 try {
-                    val results = contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-                    val batchMs = (System.nanoTime() - batchStartNs) / 1_000_000L
-                    batches++; deleteMsTotal += batchMs
-                    var batchDeleted = 0
-                    val partial = ArrayList<List<Long>>()
-                    for (j in chunks.indices) {
-                        val cnt = results.getOrNull(j)?.count ?: 0
-                        if (cnt >= chunks[j].size) batchDeleted += chunks[j].size
-                        else { batchDeleted += cnt.coerceAtLeast(0); partial.add(chunks[j]) }
-                    }
-                    if (partial.isNotEmpty()) {
-                        // provider reported fewer rows than requested: verify exactly which survived in those chunks
-                        val aliveSomewhere = HashSet<Long>()
-                        partial.forEach { aliveSomewhere.addAll(aliveRawIds(it)) }
-                        val verifiedDeleted = batch.size - aliveSomewhere.size
-                        emitDeleted(verifiedDeleted)
-                        // survivors keep original order
-                        batch.filter { aliveSomewhere.contains(it) }.forEach { survivors.add(it) }
+                    val cnt = contentResolver.delete(uri, sel, null)
+                    batches++; deleteMsTotal += (System.nanoTime() - b0) / 1_000_000L
+                    if (cnt >= chunk.size) {
+                        emitDeleted(chunk.size)
                     } else {
-                        emitDeleted(batchDeleted)
+                        val alive = aliveSet(chunk)
+                        emitDeleted(chunk.size - alive.size)
+                        chunk.filter { alive.contains(it) }.forEach { survivors.add(it) }
                     }
                 } catch (e: Exception) {
                     providerErrors++
                     error = e.message ?: e.javaClass.simpleName
-                    val alive = aliveRawIds(batch).toHashSet()
-                    emitDeleted(batch.size - alive.size)
-                    batch.filter { alive.contains(it) }.forEach { survivors.add(it) }
+                    val alive = aliveSet(chunk)
+                    emitDeleted(chunk.size - alive.size)
+                    chunk.filter { alive.contains(it) }.forEach { survivors.add(it) }
                 }
             }
             if (survivors.size < current.size) used.add("$label:${current.size - survivors.size}")
             return survivors
         }
 
-        fun perIdStage(current: List<Long>, uri: Uri, label: String): List<Long> {
+        fun rawToContactMap(current: List<Long>): HashMap<Long, Long> {
+            val out = HashMap<Long, Long>()
+            current.chunked(500).forEach { chunk ->
+                contentResolver.query(
+                    raw, arrayOf(ContactsContract.RawContacts._ID, ContactsContract.RawContacts.CONTACT_ID),
+                    "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")})", null, null
+                )?.use { c -> while (c.moveToNext()) { val cid = c.getLong(1); if (cid > 0) out[c.getLong(0)] = cid } }
+            }
+            return out
+        }
+
+        /** Deletes the aggregated Contacts that own the surviving raw contacts, then verifies by raw id. */
+        fun contactStage(current: List<Long>, uri: Uri, label: String): List<Long> {
+            if (current.isEmpty()) return current
+            val cids = rawToContactMap(current).values.toHashSet().toList()
+            if (cids.isEmpty()) return current
+            val beforeAlive = aliveSet(current)
+            val groups = cids.chunked(500)
+            var gi = 0
+            while (gi < groups.size) {
+                val chunk = groups[gi++]
+                waitIfPaused()
+                if (cancelRequested.get()) break
+                val sel = "${ContactsContract.Contacts._ID} IN (${chunk.joinToString(",")})"
+                val b0 = System.nanoTime()
+                try {
+                    contentResolver.delete(uri, sel, null)
+                    batches++; deleteMsTotal += (System.nanoTime() - b0) / 1_000_000L
+                } catch (e: Exception) {
+                    providerErrors++
+                    error = e.message ?: e.javaClass.simpleName
+                }
+            }
+            val afterAlive = aliveSet(current)
+            val gone = beforeAlive.size - afterAlive.size
+            emitDeleted(gone.coerceAtLeast(0))
+            if (gone > 0) used.add("$label:$gone")
+            return current.filter { afterAlive.contains(it) }
+        }
+
+        fun perIdStage(current: List<Long>, label: String, uriOf: (Long) -> Uri): List<Long> {
             val survivors = ArrayList<Long>()
+            if (current.isEmpty()) return survivors
             val groups = current.chunked(deletePerIdBatch)
             var gi = 0
             while (gi < groups.size) {
                 val batch = groups[gi++]
+                waitIfPaused()
                 if (cancelRequested.get()) {
                     survivors.addAll(batch)
                     while (gi < groups.size) survivors.addAll(groups[gi++])
                     break
                 }
                 val ops = ArrayList<ContentProviderOperation>(batch.size)
-                for (id in batch) ops.add(ContentProviderOperation.newDelete(ContentUris.withAppendedId(uri, id)).build())
-                val batchStartNs = System.nanoTime()
+                for (id in batch) ops.add(ContentProviderOperation.newDelete(uriOf(id)).build())
+                val b0 = System.nanoTime()
                 try {
                     val results = contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-                    val batchMs = (System.nanoTime() - batchStartNs) / 1_000_000L
-                    batches++; deleteMsTotal += batchMs
+                    batches++; deleteMsTotal += (System.nanoTime() - b0) / 1_000_000L
                     var cntDeleted = 0
                     for (j in batch.indices) {
                         val cnt = results.getOrNull(j)?.count ?: 0
@@ -746,7 +999,7 @@ class MainActivity : FlutterActivity() {
                 } catch (e: Exception) {
                     providerErrors++
                     error = e.message ?: e.javaClass.simpleName
-                    val alive = aliveRawIds(batch).toHashSet()
+                    val alive = aliveSet(batch)
                     emitDeleted(batch.size - alive.size)
                     batch.filter { alive.contains(it) }.forEach { survivors.add(it) }
                 }
@@ -755,54 +1008,75 @@ class MainActivity : FlutterActivity() {
             return survivors
         }
 
-        fun contactStage(current: List<Long>): List<Long> {
-            // Map surviving raw ids -> owning aggregated contact ids, delete those contacts,
-            // then verify by raw id (the honest unit) and emit exactly that many +1 events.
-            val cids = LinkedHashSet<Long>()
-            current.chunked(500).forEach { chunk ->
-                contentResolver.query(raw, arrayOf(ContactsContract.RawContacts.CONTACT_ID), "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")})", null, null)
-                    ?.use { c -> while (c.moveToNext()) { val v = c.getLong(0); if (v > 0) cids.add(v) } }
+        fun lookupStage(current: List<Long>): List<Long> {
+            if (current.isEmpty()) return current
+            val rawToContact = rawToContactMap(current)
+            if (rawToContact.isEmpty()) return current
+            val contactLookup = HashMap<Long, String>()
+            rawToContact.values.toHashSet().toList().chunked(500).forEach { chunk ->
+                contentResolver.query(
+                    contactsUri, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.LOOKUP_KEY),
+                    "${ContactsContract.Contacts._ID} IN (${chunk.joinToString(",")})", null, null
+                )?.use { c -> while (c.moveToNext()) { val lk = c.getString(1); if (!lk.isNullOrEmpty()) contactLookup[c.getLong(0)] = lk } }
             }
-            if (cids.isEmpty() || cancelRequested.get()) return current
-            val beforeAlive = aliveRawIds(current).toHashSet()
-            try {
-                cids.chunked(deleteIdsPerStatement * deleteStatementsPerBatch).forEach { batch ->
-                    if (!cancelRequested.get()) {
-                        val chunks = batch.chunked(deleteIdsPerStatement)
-                        val ops = ArrayList<ContentProviderOperation>(chunks.size)
-                        for (c in chunks) ops.add(ContentProviderOperation.newDelete(contactsSync).withSelection("${ContactsContract.Contacts._ID} IN (${c.joinToString(",")})", null).build())
-                        val batchStartNs = System.nanoTime()
-                        try {
-                            contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-                            val batchMs = (System.nanoTime() - batchStartNs) / 1_000_000L
-                            batches++; deleteMsTotal += batchMs
-                        } catch (e: Exception) {
-                            providerErrors++
-                            error = e.message ?: e.javaClass.simpleName
-                        }
-                    }
-                }
-            } catch (_: Exception) { }
-            val aliveAfter = aliveRawIds(current).toHashSet()
-            val honestDeleted = beforeAlive.size - aliveAfter.size
-            emitDeleted(honestDeleted.coerceAtLeast(0))
-            if (honestDeleted > 0) used.add("contact:$honestDeleted")
-            return current.filter { aliveAfter.contains(it) }
+            return perIdStage(current, "per-lookup") { id ->
+                val cid = rawToContact[id]
+                val lk = cid?.let { contactLookup[it] }
+                if (cid != null && lk != null) ContactsContract.Contacts.getLookupUri(cid, lk)
+                else ContentUris.withAppendedId(raw, id)
+            }
         }
 
         var pending: List<Long> = ids
-        if (pending.isNotEmpty() && !cancelRequested.get()) pending = selectionStage(pending, rawSync, ContactsContract.RawContacts._ID, "selection+sync")
-        if (pending.isNotEmpty() && !cancelRequested.get()) pending = selectionStage(pending, raw, ContactsContract.RawContacts._ID, "selection")
-        if (pending.isNotEmpty() && !cancelRequested.get()) pending = perIdStage(pending, rawSync, "per-id+sync")
-        if (pending.isNotEmpty() && !cancelRequested.get()) pending = perIdStage(pending, raw, "per-id")
-        if (pending.isNotEmpty() && !cancelRequested.get()) pending = contactStage(pending)
+        if (pending.isNotEmpty() && !cancelRequested.get()) { waitIfPaused(); pending = directRawStage(pending, raw, "direct-raw") }
+        if (pending.isNotEmpty() && !cancelRequested.get()) { waitIfPaused(); pending = directRawStage(pending, rawSync, "direct-raw+sync") }
+        if (pending.isNotEmpty() && !cancelRequested.get()) { waitIfPaused(); pending = contactStage(pending, contactsUri, "contact") }
+        if (pending.isNotEmpty() && !cancelRequested.get()) { waitIfPaused(); pending = contactStage(pending, contactsSync, "contact+sync") }
+        if (pending.isNotEmpty() && !cancelRequested.get()) { waitIfPaused(); pending = perIdStage(pending, "per-id") { ContentUris.withAppendedId(raw, it) } }
+        if (pending.isNotEmpty() && !cancelRequested.get()) { waitIfPaused(); pending = perIdStage(pending, "per-id+sync") { ContentUris.withAppendedId(rawSync, it) } }
+        if (pending.isNotEmpty() && !cancelRequested.get()) { waitIfPaused(); pending = lookupStage(pending) }
 
-        val stillAlive = pending
+        // ---- definitive verification: one fresh indexed re-query of the ORIGINAL ids.
+        // Whatever is still in the provider here is reported as remaining, full stop.
+        val stillSet = aliveSet(ids)
+        val stillAlive = ids.filter { stillSet.contains(it) }
         val actuallyDeleted = total - stillAlive.size
-        val stillSet = stillAlive.toHashSet()
-        val idSet = ids.toHashSet()
+
+        // ---- history: DELETED lines only for numbers verified gone (history itself is never erased)
+        try {
+            val w = openAppendWriter(historyFile)
+            if (w != null) {
+                try {
+                    val epoch = System.currentTimeMillis()
+                    val lines = ids.filter { !stillSet.contains(it) }.mapNotNull { numberById[it] }
+                        .filter { it.isNotBlank() }.distinct().map { histLine(it, "0", "DELETED", epoch) }
+                    writeLines(w, lines)
+                } finally {
+                    try { w.close() } catch (_: Exception) { }
+                }
+            }
+        } catch (_: Exception) { }
+
+        // ---- diagnostics for survivors (app-op state + owning account types)
+        var writeOp = -1
+        try {
+            val ops = getSystemService(AppOpsManager::class.java)
+            writeOp = ops?.checkOpNoThrow(AppOpsManager.OPSTR_WRITE_CONTACTS, Process.myUid(), packageName) ?: -1
+        } catch (_: Exception) { }
+        var accounts = ""
+        if (stillAlive.isNotEmpty()) {
+            val acc = LinkedHashSet<String>()
+            stillAlive.chunked(500).forEach { chunk ->
+                contentResolver.query(
+                    raw, arrayOf(ContactsContract.RawContacts.ACCOUNT_TYPE),
+                    "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")})", null, null
+                )?.use { c -> while (c.moveToNext()) acc.add(c.getString(0) ?: "?") }
+            }
+            accounts = acc.joinToString(",").take(120)
+        }
+
         val rec = readIds()
-        if (rec.isNotEmpty()) writeIds(if (clearRecorded) rec.filter { stillSet.contains(it) } else rec.filter { stillSet.contains(it) || !idSet.contains(it) })
+        if (rec.isNotEmpty()) writeIds(if (clearRecorded) rec.filter { stillSet.contains(it) } else rec.filter { stillSet.contains(it) || !ids.toHashSet().contains(it) })
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000.0
         val deleteRate = if (deleteMsTotal > 0) actuallyDeleted * 1000.0 / deleteMsTotal else 0.0
         return mapOf(
@@ -810,10 +1084,97 @@ class MainActivity : FlutterActivity() {
             "remaining" to stillAlive.size, "pending" to stillAlive.size, "processed" to total,
             "elapsedMs" to elapsedMs.toLong(), "prepMs" to prepMs, "deleteMs" to deleteMsTotal,
             "deleteRate" to deleteRate, "batches" to batches, "providerErrors" to providerErrors,
+            "writeOp" to writeOp, "accounts" to accounts, "verified" to true,
             "rate" to if (elapsedMs > 0) actuallyDeleted * 1000.0 / elapsedMs else 0.0,
             "instantRate" to rate.instant(nowMs()), "stopped" to cancelRequested.get(),
             "error" to (if (stillAlive.isNotEmpty() && actuallyDeleted == 0 && !cancelRequested.get()) "blocked: ${error ?: "provider refused"}" else null),
             "method" to used.joinToString(", ")
+        )
+    }
+
+    // ------------------------------------------------------------------ benchmark
+    /**
+     * Real on-device benchmark: creates [count] contacts, VERIFIES them by
+     * re-querying the provider (verified = present after − present before),
+     * deletes them, verifies they are gone, and reports prep/insert/verify/delete
+     * times, verified rates, CPU time and PSS memory. Numbers used are recorded
+     * in history like any other creation (they were really created + deleted).
+     */
+    private fun benchmarkJob(startPhone: String, count: Int, skipNameRow: Boolean): Map<String, Any?> {
+        val startedNs = System.nanoTime()
+        val cpu0 = Process.getElapsedCpuTime()
+        val ram0 = try { Debug.getPss() } catch (_: Exception) { 0 }
+        val first = startPhone.toLongOrNull() ?: throw IllegalArgumentException("Phone number is out of range")
+        val max = "9".repeat(startPhone.length).toLong()
+        if (first + count - 1 > max) throw IllegalArgumentException("Generated phone number exceeds input length")
+        val targets = HashSet<Long>()
+        for (i in 0 until count) targets.add((first + i) % 10000000000L)
+        val preDevice = existingTargetKeys(targets)
+        val beforeIds = readIds().toHashSet()
+        val benchId = "bench${System.currentTimeMillis()}"
+
+        val createRes = createEngine(RangeTodo(first, startPhone.length, count, "Benchmark"), benchId, false, skipNameRow, true, 0, 0, 0, 0)
+        val stoppedDuringCreate = cancelRequested.get()
+
+        val verify0Ns = System.nanoTime()
+        val postDevice = existingTargetKeys(targets)
+        val verifyMs = (System.nanoTime() - verify0Ns) / 1_000_000L
+        var verifiedCreated = 0
+        for (k in postDevice) if (!preDevice.contains(k)) verifiedCreated++
+
+        // ids created by this benchmark: recorded-diff (append-only during the run) ∪ marker query
+        val benchIdSet = HashSet<Long>()
+        try {
+            contentResolver.query(
+                ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
+                "${ContactsContract.RawContacts.SOURCE_ID}=?", arrayOf("$markerPrefix$benchId"), null
+            )?.use { c -> while (c.moveToNext()) benchIdSet.add(c.getLong(0)) }
+        } catch (_: Exception) { }
+        for (id in readIds()) if (!beforeIds.contains(id)) benchIdSet.add(id)
+        val benchRawIds = benchIdSet.toList()
+
+        // Cleanup must run even if the user stopped mid-create.
+        if (cancelRequested.get()) cancelRequested.set(false)
+        pauseRequested.set(false)
+        var delDeleted = 0; var delRemaining = 0; var delMs = 0L; var delElapsedMs = 0L; var delErrors = 0
+        if (benchRawIds.isNotEmpty()) {
+            val delRes = deleteJob(benchRawIds, false)
+            delDeleted = (delRes["deleted"] as? Number)?.toInt() ?: 0
+            delRemaining = (delRes["remaining"] as? Number)?.toInt() ?: 0
+            delMs = (delRes["deleteMs"] as? Number)?.toLong() ?: 0L
+            delElapsedMs = (delRes["elapsedMs"] as? Number)?.toLong() ?: 0L
+            delErrors = (delRes["providerErrors"] as? Number)?.toInt() ?: 0
+        }
+
+        val createElapsedMs = (createRes["elapsedMs"] as? Number)?.toLong() ?: 0L
+        val insertMs = (createRes["insertMs"] as? Number)?.toLong() ?: 0L
+        val totalElapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+        val ramAfter = try { Debug.getPss() } catch (_: Exception) { 0 }
+        fun rateOf(n: Int, ms: Long): Double = if (ms > 0) n * 1000.0 / ms else 0.0
+        return mapOf(
+            "requested" to count,
+            "createReported" to ((createRes["created"] as? Number)?.toInt() ?: 0),
+            "verifiedCreated" to verifiedCreated,
+            "duplicates" to ((createRes["skipped"] as? Number)?.toInt() ?: 0),
+            "failed" to ((createRes["failed"] as? Number)?.toInt() ?: 0),
+            "prepMs" to ((createRes["prepMs"] as? Number)?.toLong() ?: 0L),
+            "insertMs" to insertMs,
+            "verifyMs" to verifyMs,
+            "createElapsedMs" to createElapsedMs,
+            "createRate" to rateOf(verifiedCreated, createElapsedMs),
+            "insertRate" to rateOf(verifiedCreated, insertMs),
+            "deletedVerified" to delDeleted,
+            "remainingAfterDelete" to delRemaining,
+            "deleteMs" to delMs,
+            "deleteElapsedMs" to delElapsedMs,
+            "deleteRate" to rateOf(delDeleted, delElapsedMs),
+            "totalElapsedMs" to totalElapsedMs,
+            "cpuMs" to (Process.getElapsedCpuTime() - cpu0),
+            "ramBeforeKb" to ram0, "ramAfterKb" to ramAfter, "ramDeltaKb" to (ramAfter - ram0),
+            "device" to "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            "providerErrors" to (((createRes["providerErrors"] as? Number)?.toInt() ?: 0) + delErrors),
+            "skipNameRow" to skipNameRow,
+            "stopped" to stoppedDuringCreate
         )
     }
 

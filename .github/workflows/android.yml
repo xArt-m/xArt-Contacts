@@ -99,6 +99,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: xart-contacts-v4.2.0
+          name: xart-contacts-v4.3.0
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30

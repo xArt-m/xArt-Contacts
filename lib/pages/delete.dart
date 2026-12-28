@@ -136,7 +136,7 @@ class _DeletePageState extends State<DeletePage> {
             // Fixed slot: live per-contact delete counters + final result.
             ValueListenableBuilder<OpState>(
               valueListenable: app.op,
-              builder: (context, o, _) => LiveOpPanel(op: o, kind: OpKind.delete),
+              builder: (context, o, _) => LiveOpPanel(op: o, kind: OpKind.delete, onPauseToggle: app.togglePause),
             ),
             // Blocked-help card (only its own builder; collapsed unless the last delete left survivors / errored)
             ValueListenableBuilder<OpState>(

@@ -168,7 +168,9 @@ class LiveOpPanel extends StatelessWidget {
   final OpState op;
   final OpKind kind;
   final VoidCallback? onStop;
-  const LiveOpPanel({super.key, required this.op, required this.kind, this.onStop});
+  final VoidCallback? onPauseToggle;
+  final VoidCallback? onRetry;
+  const LiveOpPanel({super.key, required this.op, required this.kind, this.onStop, this.onPauseToggle, this.onRetry});
 
   @override
   Widget build(BuildContext context) {
@@ -176,7 +178,7 @@ class LiveOpPanel extends StatelessWidget {
     if (o.kind != kind || o.phase == OpPhase.idle) return const SizedBox.shrink(key: ValueKey('live-none'));
     final isCreate = o.kind == OpKind.create;
     final col = o.running ? C.warn : (o.phase == OpPhase.error ? C.err : C.ok);
-    final title = o.running ? (isCreate ? 'creating'.tr : 'deleting'.tr) : (o.phase == OpPhase.error ? 'op_error'.tr : (o.phase == OpPhase.stopped ? 'op_stopped'.tr : 'op_done'.tr));
+    final title = o.paused ? 'paused'.tr : (o.running ? (isCreate ? 'creating'.tr : 'deleting'.tr) : (o.phase == OpPhase.error ? 'op_error'.tr : (o.phase == OpPhase.stopped ? 'op_stopped'.tr : 'op_done'.tr)));
     return Glass(
       key: const ValueKey('live-panel'),
       tint: col,
@@ -236,9 +238,26 @@ class LiveOpPanel extends StatelessWidget {
             ),
           ]),
         ),
-        if (o.running && onStop != null) ...[
+        if (o.running && (onStop != null || onPauseToggle != null)) ...[
           const SizedBox(height: 12),
-          GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: onStop),
+          Row(children: [
+            if (onPauseToggle != null)
+              Expanded(
+                child: GlassButton(
+                  label: o.paused ? 'resume'.tr : 'pause'.tr,
+                  icon: o.paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                  color: C.cyan,
+                  onPressed: onPauseToggle,
+                ),
+              ),
+            if (onStop != null && onPauseToggle != null) const SizedBox(width: 10),
+            if (onStop != null)
+              Expanded(child: GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: onStop)),
+          ]),
+        ],
+        if (!o.running && isCreate && o.failed > 0 && o.failedIndexes.isNotEmpty && onRetry != null) ...[
+          const SizedBox(height: 12),
+          GlassButton(label: '${'retry_failed'.tr} (${o.failed})', icon: Icons.replay_rounded, color: C.warn, onPressed: onRetry),
         ],
         if (!o.running && o.message.isNotEmpty && o.phase == OpPhase.error)
           Padding(padding: const EdgeInsets.only(top: 8), child: Text(o.message == 'perm' ? 'perm_denied'.tr : o.message, style: const TextStyle(color: C.err, fontSize: 12))),
