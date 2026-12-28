@@ -34,8 +34,11 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
   }
 
   void _skip() {
-    if (_c.value >= 1) return;
-    _c.animateTo(1, duration: const Duration(milliseconds: 220), curve: Curves.easeOut).whenComplete(_finish);
+    if (_gone) return;
+    // Jump straight to the end (the final segment is already a fade-out, so the
+    // splash simply disappears) and finish synchronously — deterministic on tap.
+    _c.value = 1.0;
+    _finish();
   }
 
   @override
