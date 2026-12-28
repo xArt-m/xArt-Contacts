@@ -100,9 +100,23 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
+      - name: Report APK integrity
+        shell: bash
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          sha256sum "$apk" | tee "$apk.sha256"
+          {
+            echo '## Release APK integrity'
+            echo "Commit: \`$GITHUB_SHA\`"
+            echo "APK: \`$apk\`"
+            echo "SHA-256: \`$(sha256sum "$apk" | awk '{print $1}')\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: xart-contacts-v4.2.0
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/app-release.apk.sha256
           retention-days: 30
