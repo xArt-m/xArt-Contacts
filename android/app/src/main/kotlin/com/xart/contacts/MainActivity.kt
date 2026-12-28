@@ -7,6 +7,7 @@ import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Process
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.view.WindowManager
@@ -420,6 +421,7 @@ class MainActivity : FlutterActivity() {
     /** Remove selected phone Data rows, verify each result, and preserve sibling numbers. */
     private fun deletePhoneRows(rows: List<Triple<Long, Long, String>>): Map<String, Any?> {
         val started = System.nanoTime()
+        val cpuStartedMs = Process.getElapsedCpuTime()
         val heapStartBytes = usedHeapBytes()
         var peakHeapBytes = heapStartBytes
         val requestedIds = rows.map { it.first }.distinct()
@@ -526,7 +528,7 @@ class MainActivity : FlutterActivity() {
         }
         val emptyRawIds = candidateRawIds - rawWithPhones
         if (emptyRawIds.isNotEmpty()) {
-            val cleanup = deleteJob(emptyRawIds.toList(), false)
+            val cleanup = deleteJob(emptyRawIds.toList(), false, emitProgress = false)
             if (cleanup["error"] != null) error = cleanup["error"] as String
         }
 
@@ -547,7 +549,7 @@ class MainActivity : FlutterActivity() {
             "deletedDataIds" to verifiedDeleted.toList(), "remaining" to remaining, "elapsedMs" to elapsedMs.toLong(),
             "rate" to if (elapsedMs > 0) deleted * 1000.0 / elapsedMs else 0.0, "currentRate" to currentRate, "stopped" to cancelRequested.get(),
             "heapStartBytes" to heapStartBytes, "heapPeakBytes" to peakHeapBytes, "heapEndBytes" to heapEndBytes,
-            "heapPeakDeltaBytes" to (peakHeapBytes - heapStartBytes).coerceAtLeast(0),
+            "heapPeakDeltaBytes" to (peakHeapBytes - heapStartBytes).coerceAtLeast(0), "cpuMs" to (Process.getElapsedCpuTime() - cpuStartedMs).coerceAtLeast(0),
             "error" to problem, "method" to "verified phone-row deletion; sibling numbers preserved"
         )
     }
@@ -585,6 +587,7 @@ class MainActivity : FlutterActivity() {
     private fun createInputsJob(inputs: List<ContactInput>, batchId: String, allowDuplicates: Boolean, historicalRanges: List<Map<String, Any?>>, batchSize: Int, operationStarted: Long = System.nanoTime()): Map<String, Any?> {
         val count = inputs.size
         val started = operationStarted
+        val cpuStartedMs = Process.getElapsedCpuTime()
         val prepareStarted = operationStarted
         val heapStartBytes = usedHeapBytes()
         var peakHeapBytes = heapStartBytes
@@ -902,6 +905,7 @@ class MainActivity : FlutterActivity() {
             "maxBatchMs" to maxBatchNanos / 1_000_000.0,
             "progressEvents" to progressEvents, "heapStartBytes" to heapStartBytes, "heapPeakBytes" to peakHeapBytes,
             "heapEndBytes" to heapEndBytes, "heapPeakDeltaBytes" to (peakHeapBytes - heapStartBytes).coerceAtLeast(0),
+            "cpuMs" to (Process.getElapsedCpuTime() - cpuStartedMs).coerceAtLeast(0),
             "stopped" to cancelRequested.get(), "error" to error
         )
     }
@@ -984,8 +988,9 @@ class MainActivity : FlutterActivity() {
      * Deletes exact target raw-contact IDs, verifying after every pass. Last-resort aggregate deletion is
      * permitted only when every live raw contact in that aggregate is explicitly in the target set.
      */
-    private fun deleteJob(ids: List<Long>, clearRecorded: Boolean): Map<String, Any?> {
+    private fun deleteJob(ids: List<Long>, clearRecorded: Boolean, emitProgress: Boolean = true): Map<String, Any?> {
         val started = System.nanoTime()
+        val cpuStartedMs = Process.getElapsedCpuTime()
         val heapStartBytes = usedHeapBytes()
         var peakHeapBytes = heapStartBytes
         val targetIds = ids.distinct()
@@ -1048,7 +1053,7 @@ class MainActivity : FlutterActivity() {
             }
             val processed = progressDeleted + progressFailed + progressUnknown
             val elapsed = (System.nanoTime() - started) / 1_000_000.0
-            progress("deleteProgress", mapOf(
+            if (emitProgress) progress("deleteProgress", mapOf(
                 "outcome" to outcome, "rawContactId" to rawContactId, "done" to progressDeleted, "failed" to progressFailed, "unknown" to progressUnknown,
                 "processed" to processed, "total" to total, "pending" to (total - processed).coerceAtLeast(0), "remaining" to (total - progressDeleted).coerceAtLeast(0),
                 "elapsedMs" to elapsed.toLong(), "currentRate" to batchRate,
@@ -1165,6 +1170,7 @@ class MainActivity : FlutterActivity() {
             "rate" to if (elapsedMs > 0) deleted * 1000.0 / elapsedMs else 0.0, "currentRate" to currentRate, "stopped" to cancelRequested.get(),
             "heapStartBytes" to heapStartBytes, "heapPeakBytes" to peakHeapBytes, "heapEndBytes" to heapEndBytes,
             "heapPeakDeltaBytes" to (peakHeapBytes - heapStartBytes).coerceAtLeast(0),
+            "cpuMs" to (Process.getElapsedCpuTime() - cpuStartedMs).coerceAtLeast(0),
             "error" to finalError, "method" to used.joinToString(", ")
         )
     }

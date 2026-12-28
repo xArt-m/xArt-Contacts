@@ -25,6 +25,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -96,6 +97,28 @@ jobs:
 
       - name: Android unit tests
         run: cd android && ./gradlew testDebugUnitTest
+
+      - name: Contacts Provider benchmark (Android emulator API 35)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            flutter build apk --debug
+            adb install -r build/app/outputs/flutter-apk/app-debug.apk
+            adb shell pm grant com.xart.contacts android.permission.READ_CONTACTS
+            adb shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
+            set +e
+            flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log"
+            test_status=${PIPESTATUS[0]}
+            grep 'CONTACT_BENCHMARK ' "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
+              echo "$line" >> "$GITHUB_STEP_SUMMARY"
+              echo "::notice title=Android Contacts Provider benchmark::$line"
+            done
+            exit "$test_status"
 
       - name: Build release APK
         run: flutter build apk --release
