@@ -105,11 +105,13 @@ jobs:
         run: |
           apk=build/app/outputs/flutter-apk/app-release.apk
           sha256sum "$apk" | tee "$apk.sha256"
+          digest=$(sha256sum "$apk" | awk '{print $1}')
+          echo "::notice title=Release APK SHA-256::$digest"
           {
             echo '## Release APK integrity'
             echo "Commit: \`$GITHUB_SHA\`"
             echo "APK: \`$apk\`"
-            echo "SHA-256: \`$(sha256sum "$apk" | awk '{print $1}')\`"
+            echo "SHA-256: \`$digest\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK
