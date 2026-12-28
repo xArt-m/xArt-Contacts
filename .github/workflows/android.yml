@@ -74,7 +74,22 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos --no-fatal-warnings > "$RUNNER_TEMP/flutter-analyze.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/flutter-analyze.log"
+          {
+            echo '### Flutter analyze'
+            echo '```text'
+            cat "$RUNNER_TEMP/flutter-analyze.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            while IFS= read -r line; do [ -z "$line" ] || echo "::error::$line"; done < "$RUNNER_TEMP/flutter-analyze.log"
+          fi
+          exit "$status"
 
       - name: Test
         run: flutter test
