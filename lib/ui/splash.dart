@@ -49,6 +49,7 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: _skip,
       child: AnimatedBuilder(
         animation: _c,
