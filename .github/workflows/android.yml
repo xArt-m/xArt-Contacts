@@ -101,10 +101,11 @@ jobs:
       - name: Contacts Provider benchmark (Android emulator API 35)
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 30
           arch: x86_64
           target: google_apis
-          profile: pixel_6
+          profile: Nexus 5
+          emulator-boot-timeout: 1200
           disable-animations: true
           script: |
             flutter build apk --debug
