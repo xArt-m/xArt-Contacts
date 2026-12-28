@@ -347,7 +347,7 @@ class AppState extends ChangeNotifier {
       error: err,
       stopped: stopped,
       elapsedMs: elapsed,
-      rate: elapsed > 0 ? baseC * 1000.0 / elapsed : 0
+      rate: elapsed > 0 ? baseC * 1000.0 / elapsed : 0.0
     );
   }
 
