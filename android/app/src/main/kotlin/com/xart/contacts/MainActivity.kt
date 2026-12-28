@@ -124,7 +124,7 @@ class MainActivity : FlutterActivity() {
                 "previewRange", "deleteRange" -> {
                     if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
                     val phone = call.argument<String>("startPhone") ?: ""
-                    val count = call.argument<Int democracy>("count") ?: 0
+                    val count = call.argument<Int>("count") ?: 0
                     if (!phone.matches(Regex("\\d{7,15}")) || count !in 1..maxRangeDelete) {
                         result.error("invalid_args", "Invalid range", null); return@setMethodCallHandler
                     }
@@ -213,8 +213,11 @@ class MainActivity : FlutterActivity() {
         )?.use { c ->
             val col = c.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
             while (c.moveToNext()) {
-                val k = numberKeyLong(c.getString(col) ?: continue)
-                if (k != null && targets.contains(k)) found.add(k)
+                val s = c.getString(col)
+                if (s != null) {
+                    val k = numberKeyLong(s)
+                    if (k != null && targets.contains(k)) found.add(k)
+                }
             }
         }
         return found
@@ -530,12 +533,9 @@ class MainActivity : FlutterActivity() {
                 if (entries.isEmpty()) break
                 if (cancelRequested.get()) break
                 val batchStartNs = System.nanoTime()
-                val before = created
                 process(entries)
                 val batchMs = (System.nanoTime() - batchStartNs) / 1_000_000.0
-                val doneNow = entries.size - (failed - 0) // entries attempted in this batch (success or isolated failure)
                 // adapt: aim for ~targetMs confirmation latency, clamp 5..100
-                val attempted = (created - before) + entries.size - (created - before) // = entries.size, kept explicit for clarity
                 val perContact = batchMs / entries.size.coerceAtLeast(1)
                 emaPerContactMs = if (emaPerContactMs == 0.0) perContact else 0.65 * emaPerContactMs + 0.35 * perContact
                 if (emaPerContactMs > 0) {
@@ -558,7 +558,7 @@ class MainActivity : FlutterActivity() {
             "providerErrors" to providerErrors,
             "rate" to if (elapsedMs > 0) created * 1000.0 / elapsedMs else 0.0,
             "instantRate" to rate.instant(nowMs()),
-            "stopped" to cancelRequested.get(), "error" to error
+            "stopped" to cancelRequested.get(), "error" to if (failed > 0) error else null
         )
     }
 
@@ -756,29 +756,38 @@ class MainActivity : FlutterActivity() {
         }
 
         fun contactStage(current: List<Long>): List<Long> {
-            // Map surviving raw ids -> owning aggregated contact ids, delete those contacts.
+            // Map surviving raw ids -> owning aggregated contact ids, delete those contacts,
+            // then verify by raw id (the honest unit) and emit exactly that many +1 events.
             val cids = LinkedHashSet<Long>()
             current.chunked(500).forEach { chunk ->
                 contentResolver.query(raw, arrayOf(ContactsContract.RawContacts.CONTACT_ID), "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")})", null, null)
                     ?.use { c -> while (c.moveToNext()) { val v = c.getLong(0); if (v > 0) cids.add(v) } }
             }
-            if (cids.isEmpty()) return current
+            if (cids.isEmpty() || cancelRequested.get()) return current
             val beforeAlive = aliveRawIds(current).toHashSet()
-            val stillThere = selectionStage(cids.toList(), contactsSync, ContactsContract.Contacts._ID, "contact")
-            // selectionStage emits +1 per CONTACT row deleted, which over-counts raw ids here;
-            // recompute the honest raw-id delta and reconcile the counter.
+            try {
+                cids.chunked(deleteIdsPerStatement * deleteStatementsPerBatch).forEach { batch ->
+                    if (!cancelRequested.get()) {
+                        val chunks = batch.chunked(deleteIdsPerStatement)
+                        val ops = ArrayList<ContentProviderOperation>(chunks.size)
+                        for (c in chunks) ops.add(ContentProviderOperation.newDelete(contactsSync).withSelection("${ContactsContract.Contacts._ID} IN (${c.joinToString(",")})", null).build())
+                        val batchStartNs = System.nanoTime()
+                        try {
+                            contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+                            val batchMs = (System.nanoTime() - batchStartNs) / 1_000_000L
+                            batches++; deleteMsTotal += batchMs
+                        } catch (e: Exception) {
+                            providerErrors++
+                            error = e.message ?: e.javaClass.simpleName
+                        }
+                    }
+                }
+            } catch (_: Exception) { }
             val aliveAfter = aliveRawIds(current).toHashSet()
             val honestDeleted = beforeAlive.size - aliveAfter.size
-            val emittedInStage = current.size - beforeAlive.size + (beforeAlive.size - stillThere.size.coerceAtMost(beforeAlive.size)) // not used directly
-            // Reconcile: deleted counter currently reflects contact deletions; fix it to the raw-id truth.
-            // (selectionStage already emitted events; adjust the internal counter and emit a correction-free
-            //  final state via the return map — the UI final numbers come from the return map.)
-            val delta = honestDeleted - (beforeAlive.size - aliveAfter.size)
-            if (delta != 0) {
-                // counter drift guard: never let the live counter exceed what verification proves
-                deleted = (total - aliveAfter.size).coerceAtLeast(0)
-            }
-            return aliveAfter.toList()
+            emitDeleted(honestDeleted.coerceAtLeast(0))
+            if (honestDeleted > 0) used.add("contact:$honestDeleted")
+            return current.filter { aliveAfter.contains(it) }
         }
 
         var pending: List<Long> = ids

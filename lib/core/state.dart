@@ -127,6 +127,17 @@ OpState applyOpProgress(OpState o, String e, Map<String, dynamic> d) {
 class AppState extends ChangeNotifier {
   final ValueNotifier<String> langN = ValueNotifier<String>('fa');
   final ValueNotifier<OpState> op = ValueNotifier<OpState>(const OpState());
+
+  /// True only while an operation runs. Pages listen to this for form/button state
+  /// so per-contact [op] events never rebuild the whole page — only the live
+  /// panel and the capsule (which listen to [op] directly) update, once per event.
+  final ValueNotifier<bool> runningN = ValueNotifier<bool>(false);
+
+  void _setOp(OpState v) {
+    op.value = v;
+    final r = v.running;
+    if (runningN.value != r) runningN.value = r;
+  }
   final ValueNotifier<int> deviceCount = ValueNotifier<int>(-1); // -1 = unknown yet
   String lang = 'fa';
   double glass = 0.5;
@@ -231,19 +242,19 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------------ operations
   Future<void> runCreate(String phone, String name, int count, {bool allowDuplicates = false}) async {
     if (op.value.running) return;
-    op.value = OpState(kind: OpKind.create, phase: OpPhase.running, total: count);
+    _setOp(OpState(kind: OpKind.create, phase: OpPhase.running, total: count, startedAtMs: DateTime.now().millisecondsSinceEpoch));
     try {
       if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
       final r = await Bridge.create(phone: phone, name: name, count: count, batchId: 'xart_${DateTime.now().microsecondsSinceEpoch}', allowDuplicates: allowDuplicates);
-      op.value = op.value.copy(
+      _setOp(op.value.copy(
         phase: r.error != null ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done),
-        created: r.i('created'), skipped: r.i('skipped'), failed: r.i('failed'), processed: r.i('processed'), rate: r.d('rate'), message: r.error ?? '',
-      );
+        created: r.i('created'), skipped: r.i('skipped'), failed: r.i('failed'), processed: r.i('processed'), rate: r.d('rate'), instantRate: r.d('instantRate'), elapsedMs: r.i('elapsedMs'), message: r.error ?? '',
+      ));
       buzz(true);
     } on PlatformException catch (e) {
-      op.value = op.value.copy(phase: OpPhase.error, message: e.code == 'permission' ? 'perm' : (e.message ?? ''));
+      _setOp(op.value.copy(phase: OpPhase.error, message: e.code == 'permission' ? 'perm' : (e.message ?? '')));
     } catch (e) {
-      op.value = op.value.copy(phase: OpPhase.error, message: '$e');
+      _setOp(op.value.copy(phase: OpPhase.error, message: '$e'));
     }
     refreshCount();
   }
@@ -272,7 +283,7 @@ class AppState extends ChangeNotifier {
     await Bridge.stop();
   }
 
-  void clearOp() => op.value = const OpState();
+  void clearOp() => _setOp(const OpState());
 }
 
 final AppState app = AppState();
