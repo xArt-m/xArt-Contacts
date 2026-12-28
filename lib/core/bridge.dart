@@ -85,11 +85,13 @@ class Bridge {
     final raw = (r?['items'] as List?) ?? const [];
     final items = <({String phone, String status, int createdAt, int? deletedAt})>[];
     for (final item in raw) {
-      if (item is Map) items.add((
-        phone: '${item['phone'] ?? ''}', status: '${item['status'] ?? ''}',
-        createdAt: (item['createdAt'] as num?)?.toInt() ?? 0,
-        deletedAt: (item['deletedAt'] as num?)?.toInt(),
-      ));
+      if (item is Map) {
+        items.add((
+          phone: '${item['phone'] ?? ''}', status: '${item['status'] ?? ''}',
+          createdAt: (item['createdAt'] as num?)?.toInt() ?? 0,
+          deletedAt: (item['deletedAt'] as num?)?.toInt(),
+        ));
+      }
     }
     return (total: (r?['total'] as num?)?.toInt() ?? items.length, items: items);
   }

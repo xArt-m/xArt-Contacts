@@ -53,7 +53,9 @@ class _PhoneHistoryPageState extends State<PhoneHistoryPage> {
         _total = page.total;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) {
+        setState(() => _error = '$e');
+      }
     } finally {
       if (mounted) setState(() {
         _loading = false;

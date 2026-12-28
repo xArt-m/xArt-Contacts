@@ -105,7 +105,7 @@ class L10n {
       'import_loaded': '{0} مخاطب برای پیش‌نمایش',
       'import_empty': 'شمارهٔ معتبر در فایل یا متن پیدا نشد.',
       'import_hint': 'هر خط یک شماره یا نام، شماره\nCSV یا محتوای VCF را بچسبانید.',
-      'import_action': 'تحلیل فهرست'
+      'import_action': 'تحلیل فهرست',
       'select_visible': 'انتخاب شماره‌های نمایان',
       'select_row': 'انتخاب شماره',
       'delete_selected': 'حذف انتخاب‌شده‌ها',
@@ -233,7 +233,7 @@ class L10n {
       'import_loaded': '{0} contacts ready to preview',
       'import_empty': 'No valid phone numbers were found in that text or file.',
       'import_hint': 'One number per line or name, number\nCSV rows or VCF content are supported.',
-      'import_action': 'Parse list'
+      'import_action': 'Parse list',
       'select_visible': 'Select visible numbers',
       'select_row': 'Select phone number',
       'delete_selected': 'Delete selected',
@@ -361,7 +361,7 @@ class L10n {
       'import_loaded': '{0} جهة اتصال جاهزة للمعاينة',
       'import_empty': 'لم يتم العثور على أرقام صالحة.',
       'import_hint': 'رقم واحد في كل سطر أو اسم ورقم؛ يدعم CSV وVCF.',
-      'import_action': 'تحليل القائمة'
+      'import_action': 'تحليل القائمة',
       'select_visible': 'تحديد الأرقام الظاهرة',
       'select_row': 'تحديد رقم الهاتف',
       'delete_selected': 'حذف المحدد',

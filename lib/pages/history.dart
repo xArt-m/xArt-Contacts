@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
-import '../ui/widgets.dart';
 import 'phone_history.dart';
 
 class HistoryPage extends StatelessWidget {

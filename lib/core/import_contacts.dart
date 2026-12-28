@@ -36,7 +36,7 @@ List<ImportedContact> _parseVCard(String text) {
       phones.clear();
     } else if (upper.startsWith('FN:')) {
       name = trimmed.substring(trimmed.indexOf(':') + 1).trim();
-    } else if (upper.startsWith('N:') && (name == null || name!.isEmpty)) {
+    } else if (upper.startsWith('N:') && (name == null || name.isEmpty)) {
       final fields = trimmed.substring(trimmed.indexOf(':') + 1).split(';').map(_unescape).where((e) => e.isNotEmpty).toList();
       name = fields.reversed.join(' ');
     } else if (upper.startsWith('TEL')) {
