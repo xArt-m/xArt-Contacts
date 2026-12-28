@@ -26,4 +26,23 @@ void main() {
     expect(nameAt('Ali', 2), 'Ali 3');
     expect(nameAt('', 0), 'xArt Contact 1');
   });
+
+  test('parseImportText plain lines: cleans, validates, dedupes', () {
+    final r = parseImportText('09120000001\n09120000002\nbad\n09120000002\n+98 912 000 0003');
+    expect(r.entries.map((e) => e.number), ['09120000001', '09120000002', '989120000003']);
+    expect(r.invalid, 1);
+    expect(r.duplicates, 1);
+  });
+
+  test('parseImportText CSV takes name column', () {
+    final r = parseImportText('Sara,09120000009');
+    expect(r.entries.single.number, '09120000009');
+    expect(r.entries.single.name, 'Sara');
+  });
+
+  test('parseImportText VCF takes FN + TEL', () {
+    final r = parseImportText('BEGIN:VCARD\nFN:Ali Reza\nTEL;TYPE=CELL:+989120000010\nEND:VCARD');
+    expect(r.entries.single.number, '989120000010');
+    expect(r.entries.single.name, 'Ali Reza');
+  });
 }

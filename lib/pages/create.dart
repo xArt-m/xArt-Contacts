@@ -41,7 +41,7 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   /// 0 = cancel, 1 = create only new numbers, 2 = create all (including duplicates)
-  Future<int> _dupDialog(int dup, int n, List<String> samples) async {
+  Future<int> _dupDialog(int dup, int n, List<String> samples, {int historyOnly = 0}) async {
     final r = await showDialog<int>(
       context: context,
       builder: (ctx) => Directionality(
@@ -55,6 +55,7 @@ class _CreatePageState extends State<CreatePage> {
               Text('dup_body'.trf([dup, n]), style: const TextStyle(color: C.text2, height: 1.6)),
               const SizedBox(height: 10),
               Directionality(textDirection: TextDirection.ltr, child: Text('${samples.join('\n')}${dup > samples.length ? '\n…' : ''}', style: TextStyle(color: C.warn, height: 1.6, fontWeight: FontWeight.w700))),
+              if (historyOnly > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('dup_history_note'.trf([historyOnly]), style: TextStyle(color: C.warn, fontSize: 12.5, height: 1.5))),
             ]),
           ),
           actionsOverflowAlignment: OverflowBarAlignment.end,
@@ -67,6 +68,169 @@ class _CreatePageState extends State<CreatePage> {
       ),
     );
     return r ?? 0;
+  }
+
+  Future<void> _startImport(List<ImportEntry> entries) async {
+    final list = entries.take(5000).toList();
+    if (list.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    try {
+      if (!await Bridge.permissions()) {
+        if (mounted) setState(() => error = 'perm_denied'.tr);
+        return;
+      }
+    } catch (_) {
+      if (mounted) setState(() => error = 'perm_denied'.tr);
+      return;
+    }
+    if (!mounted) return;
+    if (app.confirmCreate) {
+      final ok = await confirmDialog(context, 'confirm_create'.tr, 'confirm_create_body'.trf([list.length, list.first.number, list.last.number]), yes: 'start'.tr);
+      if (!ok || !mounted) return;
+    }
+    app.buzz(true);
+    app.runCreateFromList([for (final e in list) e.number], [for (final e in list) e.name]);
+  }
+
+  Future<void> _importDialog() async {
+    final ctrl = TextEditingController();
+    var parsed = parseImportText('');
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => Directionality(
+          textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
+          child: AlertDialog(
+            backgroundColor: const Color(0xF0101A2E),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: C.cyan.o(0.5))),
+            title: Text('import_contacts'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
+            content: SizedBox(
+              width: 480,
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('import_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 12.5, height: 1.5)),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ctrl,
+                  maxLines: 8,
+                  minLines: 4,
+                  keyboardType: TextInputType.multiline,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(hintText: '09120000000'),
+                  onChanged: (v) => setSt(() => parsed = parseImportText(v)),
+                ),
+                const SizedBox(height: 8),
+                Text('import_preview'.trf([parsed.entries.length, parsed.invalid, parsed.duplicates]), style: TextStyle(color: C.cyan, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                if (parsed.entries.length > 5000) Padding(padding: const EdgeInsets.only(top: 6), child: Text('import_cap_note'.trf([5000]), style: TextStyle(color: C.warn, fontSize: 12.5))),
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text('cancel'.tr)),
+              TextButton(
+                onPressed: parsed.entries.isEmpty
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _startImport(parsed.entries);
+                      },
+                child: Text('start'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    ctrl.dispose();
+  }
+
+  String _fmtBench(OpResult r) {
+    String secs(String k) => '${(r.d(k)).toStringAsFixed(1)}/s';
+    final lines = <String>[
+      '${r.m['device'] ?? ''}',
+      'verifiedCreated: ${r.i('verifiedCreated')} / ${r.i('requested')}',
+      'reportedCreated: ${r.i('createReported')}  duplicates: ${r.i('duplicates')}  failed: ${r.i('failed')}',
+      'prepMs: ${r.i('prepMs')}  insertMs: ${r.i('insertMs')}  verifyMs: ${r.i('verifyMs')}',
+      'createRate(verified): ${secs('createRate')}',
+      'insertRate(verified): ${secs('insertRate')}',
+      'deletedVerified: ${r.i('deletedVerified')}  remaining: ${r.i('remainingAfterDelete')}',
+      'deleteMs: ${r.i('deleteElapsedMs')}  deleteRate: ${secs('deleteRate')}',
+      'totalMs: ${r.i('totalElapsedMs')}  cpuMs: ${r.i('cpuMs')}  ramDeltaKB: ${r.i('ramDeltaKb')}',
+      'providerErrors: ${r.i('providerErrors')}  stopped: ${r.stopped}',
+    ];
+    return lines.join('\n');
+  }
+
+  Future<void> _benchmarkDialog() async {
+    final phoneCtrl = TextEditingController(text: _phone.text.trim());
+    final countCtrl = TextEditingController(text: '1000');
+    var running = false;
+    var report = '';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => Directionality(
+          textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
+          child: AlertDialog(
+            backgroundColor: const Color(0xF0101A2E),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: C.cyan.o(0.5))),
+            title: Text('benchmark'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
+            content: SizedBox(
+              width: 480,
+              child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('bench_note'.tr, style: const TextStyle(color: C.text2, fontSize: 12.5, height: 1.5)),
+                  const SizedBox(height: 10),
+                  XField(label: 'start_phone'.tr, controller: phoneCtrl, type: TextInputType.number, hint: '09120000000', enabled: !running, icon: Icons.phone_iphone_rounded),
+                  const SizedBox(height: 10),
+                  XField(label: 'count'.tr, controller: countCtrl, type: TextInputType.number, enabled: !running, icon: Icons.numbers_rounded),
+                  const SizedBox(height: 12),
+                  if (running)
+                    Row(children: [
+                      SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: C.cyan)),
+                      const SizedBox(width: 12),
+                      Expanded(child: TextButton(onPressed: () => Bridge.stop(), child: Text('stop'.tr, style: TextStyle(color: C.err, fontWeight: FontWeight.w800)))),
+                    ])
+                  else if (report.isNotEmpty)
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: SelectableText(report, style: const TextStyle(fontSize: 12, height: 1.6, fontFamily: 'monospace')),
+                    ),
+                ]),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: running ? null : () => Navigator.pop(ctx), child: Text('close'.tr)),
+              TextButton(
+                onPressed: running
+                    ? null
+                    : () async {
+                        final ph = phoneCtrl.text.trim();
+                        final n = int.tryParse(countCtrl.text.trim()) ?? 0;
+                        if (!validPhone(ph) || n < 1 || !rangeFits(ph, n)) {
+                          setSt(() => report = 'err_phone'.tr);
+                          return;
+                        }
+                        setSt(() {
+                          running = true;
+                          report = '';
+                        });
+                        try {
+                          if (!await Bridge.permissions()) throw 'perm';
+                          final r = await Bridge.benchmark(ph, n, skipNameRow: app.ultraFast);
+                          if (ctx.mounted) setSt(() => report = _fmtBench(r));
+                        } catch (e) {
+                          if (ctx.mounted) setSt(() => report = '$e');
+                        }
+                        if (ctx.mounted) setSt(() => running = false);
+                      },
+                child: Text('bench_run'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    phoneCtrl.dispose();
+    countCtrl.dispose();
   }
 
   Future<void> _start() async {
@@ -86,7 +250,7 @@ class _CreatePageState extends State<CreatePage> {
       final pv = await Bridge.previewCreate(p, n);
       if (!mounted) return;
       if (pv.duplicates > 0) {
-        final c = await _dupDialog(pv.duplicates, n, pv.samples);
+        final c = await _dupDialog(pv.duplicates, n, pv.samples, historyOnly: pv.historyDuplicates);
         if (c == 0 || !mounted) return;
         allowDup = c == 2;
         confirmed = true;
@@ -108,14 +272,14 @@ class _CreatePageState extends State<CreatePage> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<OpState>(
-      valueListenable: app.op,
-      builder: (context, o, _) {
-        final busy = o.running;
+    // Forms/buttons listen to runningN (changes only on start/stop transitions).
+    // LiveOpPanel listens to app.op itself, so per-contact events rebuild ONLY the panel.
+    return ValueListenableBuilder<bool>(
+      valueListenable: app.runningN,
+      builder: (context, busy, _) {
         final n = _n;
         final p = _phone.text.trim();
         final show = validPhone(p) && n >= 1 && n <= kMaxPerRun && rangeFits(p, n);
-        final last = o.kind == OpKind.create && !o.running && o.phase != OpPhase.idle;
         return PageScaffold(
           title: 'nav_create'.tr,
           subtitle: 'create_sub'.tr,
@@ -156,6 +320,12 @@ class _CreatePageState extends State<CreatePage> {
               GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: app.stop)
             else
               GradientButton(label: 'start_create'.tr, icon: Icons.bolt_rounded, busy: checking, onPressed: _start),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: GlassButton(label: 'import_contacts'.tr, icon: Icons.file_upload_outlined, color: C.cyan, onPressed: busy ? null : _importDialog)),
+              const SizedBox(width: 10),
+              Expanded(child: GlassButton(label: 'benchmark'.tr, icon: Icons.speed_rounded, color: C.warn, onPressed: busy ? null : _benchmarkDialog)),
+            ]),
             const SizedBox(height: 12),
             ValueListenableBuilder<int>(
               valueListenable: app.deviceCount,
@@ -172,16 +342,12 @@ class _CreatePageState extends State<CreatePage> {
                 ]),
               ),
             ),
-            if (last) ...[
-              SectionTitle('last_result'.tr),
-              Row(children: [
-                StatTile(label: 'created'.tr, value: o.created, color: C.ok),
-                const SizedBox(width: 10),
-                StatTile(label: 'skipped'.tr, value: o.skipped, color: C.warn),
-                const SizedBox(width: 10),
-                StatTile(label: 'failed'.tr, value: o.failed, color: C.err),
-              ]),
-            ],
+            const SizedBox(height: 14),
+            // Fixed slot (always present): live per-contact counters while running + final result.
+            ValueListenableBuilder<OpState>(
+              valueListenable: app.op,
+              builder: (context, o, _) => LiveOpPanel(op: o, kind: OpKind.create, onPauseToggle: app.togglePause, onRetry: app.retryFailed),
+            ),
             const SizedBox(height: 14),
             Glass(padding: const EdgeInsets.all(14), child: Text('authorized_note'.tr, style: const TextStyle(color: C.text2, fontSize: 12, height: 1.6))),
           ],

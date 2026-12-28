@@ -66,18 +66,39 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.txt
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep "error •" analyze.txt | head -30 | while IFS= read -r line; do echo "::error::ANALYZE>> $line"; done
+            exit "$status"
+          fi
 
       - name: Test
-        continue-on-error: true
-        run: flutter test
+        run: |
+          set +e
+          flutter test 2>&1 | tee test.txt
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "Test failed|EXCEPTION CAUGHT|Expected:|Actual:|which:|#[0-9]+ " test.txt | head -40 | while IFS= read -r line; do echo "::error::TEST>> $line"; done
+            exit "$status"
+          fi
 
       - name: Build release APK
         run: flutter build apk --release
 
+      - name: APK checksum
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          ls -lh "$APK"
+          HASH=$(sha256sum "$APK" | cut -d' ' -f1)
+          echo "APK_SHA256=$HASH" >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::APK_SHA256 $HASH"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: xart-contacts-v4.1.0
+          name: xart-contacts-v4.3.0
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
