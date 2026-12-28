@@ -98,13 +98,12 @@ jobs:
       - name: Android unit tests
         run: cd android && ./gradlew testDebugUnitTest
 
-      - name: Contacts Provider benchmark (Android emulator API 35)
+      - name: Contacts Provider benchmark (Android ATD API 30)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
           arch: x86_64
-          target: google_apis
-          profile: Nexus 5
+          target: google_atd
           emulator-boot-timeout: 1200
           disable-animations: true
           script: |
