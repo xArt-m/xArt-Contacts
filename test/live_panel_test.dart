@@ -46,7 +46,7 @@ void main() {
 
   testWidgets('splash is short (<= ~1.2s) and finishes on its own', (t) async {
     var done = 0;
-    await t.pumpWidget(wrap(SplashOverlay(onDone: () => done++)));
+    await t.pumpWidget(MaterialApp(home: SplashOverlay(onDone: () => done++)));
     expect(done, 0);
     await t.pump(SplashOverlay.kDuration + const Duration(milliseconds: 50));
     expect(done, 1);
@@ -56,9 +56,9 @@ void main() {
 
   testWidgets('splash can be skipped with a tap', (t) async {
     var done = 0;
-    await t.pumpWidget(wrap(SplashOverlay(onDone: () => done++)));
+    await t.pumpWidget(MaterialApp(home: SplashOverlay(onDone: () => done++)));
     await t.pump(const Duration(milliseconds: 100));
-    await t.tap(find.byType(SplashOverlay));
+    await t.tapAt(const Offset(400, 300));
     await t.pump(const Duration(milliseconds: 300));
     expect(done, 1);
   });
