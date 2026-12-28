@@ -87,11 +87,10 @@ class _DeletePageState extends State<DeletePage> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<OpState>(
-      valueListenable: app.op,
-      builder: (context, o, _) {
-        final busy = o.running;
-        final last = o.kind == OpKind.delete && !o.running && o.phase != OpPhase.idle;
+    // Same split as the create page: forms listen to runningN, the live panel to app.op.
+    return ValueListenableBuilder<bool>(
+      valueListenable: app.runningN,
+      builder: (context, busy, _) {
         return PageScaffold(
           title: 'nav_delete'.tr,
           subtitle: 'delete_sub'.tr,
@@ -133,27 +132,32 @@ class _DeletePageState extends State<DeletePage> {
               ]),
             ),
             if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: C.err, fontSize: 12.5))),
-            if (last) ...[
-              SectionTitle('last_result'.tr),
-              Row(children: [
-                StatTile(label: 'deleted'.tr, value: o.deleted, color: C.ok),
-                const SizedBox(width: 10),
-                StatTile(label: 'remaining'.tr, value: o.failed, color: o.failed > 0 ? C.warn : C.cyan),
-              ]),
-              if (o.message.isNotEmpty && o.phase != OpPhase.error) Padding(padding: const EdgeInsets.only(top: 8), child: Directionality(textDirection: TextDirection.ltr, child: Text('${'method'.tr}: ${o.message}', style: const TextStyle(color: C.text2, fontSize: 11.5)))),
-              if (o.failed > 0 || o.phase == OpPhase.error) ...[
-                const SizedBox(height: 12),
-                Glass(
-                  tint: C.warn,
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Text('blocked_hint'.tr, style: const TextStyle(height: 1.6, fontSize: 12.5)),
-                    if (o.message.startsWith('blocked')) Padding(padding: const EdgeInsets.only(top: 6), child: Directionality(textDirection: TextDirection.ltr, child: Text(o.message, style: const TextStyle(color: C.text2, fontSize: 11)))),
-                    const SizedBox(height: 10),
-                    GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings),
-                  ]),
-                ),
-              ],
-            ],
+            const SizedBox(height: 14),
+            // Fixed slot: live per-contact delete counters + final result.
+            ValueListenableBuilder<OpState>(
+              valueListenable: app.op,
+              builder: (context, o, _) => LiveOpPanel(op: o, kind: OpKind.delete),
+            ),
+            // Blocked-help card (only its own builder; collapsed unless the last delete left survivors / errored)
+            ValueListenableBuilder<OpState>(
+              valueListenable: app.op,
+              builder: (context, o, _) {
+                final showBlocked = o.kind == OpKind.delete && !o.running && o.phase != OpPhase.idle && (o.failed > 0 || o.phase == OpPhase.error);
+                if (!showBlocked) return const SizedBox.shrink(key: ValueKey('blocked-none'));
+                return Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Glass(
+                    tint: C.warn,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Text('blocked_hint'.tr, style: const TextStyle(height: 1.6, fontSize: 12.5)),
+                      if (o.message.startsWith('blocked')) Padding(padding: const EdgeInsets.only(top: 6), child: Directionality(textDirection: TextDirection.ltr, child: Text(o.message, style: const TextStyle(color: C.text2, fontSize: 11)))),
+                      const SizedBox(height: 10),
+                      GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings),
+                    ]),
+                  ),
+                );
+              },
+            ),
           ],
         );
       },

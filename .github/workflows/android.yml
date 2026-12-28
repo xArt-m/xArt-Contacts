@@ -69,7 +69,6 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Test
-        continue-on-error: true
         run: flutter test
 
       - name: Build release APK
@@ -78,6 +77,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: xart-contacts-v4.1.0
+          name: xart-contacts-v4.2.0
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30

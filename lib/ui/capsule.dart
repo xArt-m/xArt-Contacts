@@ -154,7 +154,9 @@ class _OpCapsuleState extends State<OpCapsule> {
               Directionality(
                 textDirection: TextDirection.ltr,
                 child: Text(
-                  isCreate ? '+${o.created}   ≡${o.skipped}   ✕${o.failed}   •   ${o.rate.toStringAsFixed(0)}/s' : '−${o.deleted}${o.failed > 0 ? '   ⚠${o.failed}' : ''}   •   ${o.rate.toStringAsFixed(0)}/s',
+                  isCreate
+                      ? '+${o.created}   ≡${o.skipped}   ✕${o.failed}   •   ${o.instantRate.toStringAsFixed(0)}/s ⇄ ${o.rate.toStringAsFixed(0)}/s'
+                      : '−${o.deleted}${o.failed > 0 ? '   ⚠${o.failed}' : ''}   •   ${o.instantRate.toStringAsFixed(0)}/s ⇄ ${o.rate.toStringAsFixed(0)}/s',
                   style: const TextStyle(color: C.text2, fontSize: 12.5),
                 ),
               ),

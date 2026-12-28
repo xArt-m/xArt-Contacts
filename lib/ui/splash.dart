@@ -1,19 +1,25 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../core/theme.dart';
 
-/// Intro: logo + drawing ring, "xArt" -> the x spins away while "Contacts" glides in -> "Art Contacts".
+/// Intro (v4.2, completely replaced): a short, calm 1.15s reveal —
+/// logo gently scales/fades in, the wordmark rises once, a hairline progress
+/// bar fills, then everything fades out. No spinning letters, no morphing
+/// text measured with TextPainter every frame, no ring drawing.
+/// Tap anywhere to skip.
 class SplashOverlay extends StatefulWidget {
   final VoidCallback onDone;
   const SplashOverlay({super.key, required this.onDone});
+
+  /// Total splash duration. Kept short on purpose: the app must feel instant.
+  static const Duration kDuration = Duration(milliseconds: 1150);
+
   @override
   State<SplashOverlay> createState() => _SplashOverlayState();
 }
 
 class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 3200));
+  late final AnimationController _c = AnimationController(vsync: this, duration: SplashOverlay.kDuration);
   bool _gone = false;
-  static const TextStyle _st = TextStyle(fontSize: 40, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: Colors.white, height: 1.1);
 
   @override
   void initState() {
@@ -27,72 +33,98 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
     widget.onDone();
   }
 
+  void _skip() {
+    if (_c.value >= 1) return;
+    _c.animateTo(1, duration: const Duration(milliseconds: 220), curve: Curves.easeOut).whenComplete(_finish);
+  }
+
   @override
   void dispose() {
     _c.dispose();
     super.dispose();
   }
 
-  double _seg(double t, double a, double b, [Curve cv = Curves.easeInOutCubic]) => cv.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
-
-  double _w(String s) {
-    final tp = TextPainter(text: TextSpan(text: s, style: _st), textDirection: TextDirection.ltr)..layout();
-    return tp.width;
-  }
+  double _seg(double t, double a, double b, [Curve cv = Curves.easeOutCubic]) => cv.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
 
   @override
   Widget build(BuildContext context) {
-    final wx = _w('x'), wArt = _w('Art'), wMail = _w(' Contacts');
-    final wA = wx + wArt, wB = wArt + wMail;
-    final boxW = math.max(wA, wB) + 24;
     return GestureDetector(
-      onTap: () => _c.animateTo(1, duration: const Duration(milliseconds: 280)),
+      onTap: _skip,
       child: AnimatedBuilder(
         animation: _c,
         builder: (context, _) {
           final t = _c.value;
-          final logo = _seg(t, 0.0, 0.22, Curves.easeOutCubic);
-          final ring = _seg(t, 0.05, 0.42);
-          final xIn = _seg(t, 0.28, 0.42, Curves.easeOutCubic);
-          final artIn = _seg(t, 0.32, 0.46, Curves.easeOutCubic);
-          final morph = _seg(t, 0.56, 0.78);
-          final pulse = math.sin(_seg(t, 0.56, 0.80, Curves.linear) * math.pi);
-          final tag = _seg(t, 0.80, 0.94);
-          final fade = 1 - _seg(t, 0.93, 1.0, Curves.easeIn);
-          final artX = (boxW - wA) / 2 + wx - morph * ((boxW - wA) / 2 + wx - (boxW - wB) / 2);
-          final xX = (boxW - wA) / 2;
-          final mailX = (boxW - wB) / 2 + wArt;
+          final logo = _seg(t, 0.0, 0.38);
+          final title = _seg(t, 0.16, 0.52);
+          final tag = _seg(t, 0.38, 0.68);
+          final fade = 1 - _seg(t, 0.84, 1.0, Curves.easeIn);
           return Opacity(
-            opacity: fade,
+            opacity: fade.clamp(0.0, 1.0),
             child: Container(
-              color: C.bg,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.bg2, C.bg, C.bg]),
+              ),
               child: Stack(children: [
-                const Positioned.fill(child: AuroraBackground()),
+                // static soft glows (no per-frame repaint work)
+                Positioned(top: -140, right: -110, child: _glow(320, C.blue.o(0.22))),
+                Positioned(bottom: -120, left: -130, child: _glow(300, C.cyan.o(0.14))),
                 Center(
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    SizedBox(
-                      width: 150,
-                      height: 150,
-                      child: Stack(alignment: Alignment.center, children: [
-                        CustomPaint(size: const Size(150, 150), painter: _ArcPainter(ring, pulse, C.cyan)),
-                        Opacity(opacity: logo, child: Transform.scale(scale: 0.78 + 0.22 * logo + 0.05 * pulse, child: ClipRRect(borderRadius: BorderRadius.circular(30), child: Image.asset('assets/icon/logo.png', width: 112, height: 112)))),
-                      ]),
+                    Opacity(
+                      opacity: logo,
+                      child: Transform.scale(
+                        scale: 0.92 + 0.08 * logo,
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(32),
+                            color: Colors.white.o(0.04),
+                            border: Border.all(color: Colors.white.o(0.10)),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(22),
+                            child: Image.asset('assets/icon/logo.png', width: 96, height: 96),
+                          ),
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 26),
-                    SizedBox(
-                      width: boxW,
-                      height: 60,
-                      child: Directionality(
-                        textDirection: TextDirection.ltr,
-                        child: Stack(children: [
-                          Positioned(left: xX, top: 0, child: Opacity(opacity: (xIn * (1 - morph)).clamp(0.0, 1.0), child: Transform.translate(offset: Offset(0, 14 * (1 - xIn)), child: Transform.rotate(angle: -morph * math.pi, child: Transform.scale(scale: 1 - 0.7 * morph, child: Text('x', style: _st.copyWith(color: C.cyan))))))),
-                          Positioned(left: artX, top: 0, child: Opacity(opacity: artIn, child: Transform.translate(offset: Offset(0, 14 * (1 - artIn)), child: Text('Art', style: _st)))),
-                          Positioned(left: mailX, top: 0, child: Opacity(opacity: morph, child: Transform.translate(offset: Offset(24 * (1 - morph), 0), child: ShaderMask(shaderCallback: (r) => LinearGradient(colors: [C.blue, C.cyan]).createShader(r), child: Text(' Contacts', style: _st))))),
-                        ]),
+                    const SizedBox(height: 22),
+                    Opacity(
+                      opacity: title,
+                      child: Transform.translate(
+                        offset: Offset(0, 10 * (1 - title)),
+                        child: Text.rich(
+                          TextSpan(children: [
+                            const TextSpan(text: 'xArt', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, letterSpacing: 0.2, color: Colors.white)),
+                            TextSpan(
+                              text: ' Contacts',
+                              style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, letterSpacing: 0.2, color: C.cyan),
+                            ),
+                          ]),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Opacity(opacity: tag, child: Transform.translate(offset: Offset(0, 8 * (1 - tag)), child: const Text('Offline • Fast • Private', style: TextStyle(color: C.text2, fontSize: 13.5, letterSpacing: 0.6)))),
+                    Opacity(
+                      opacity: tag,
+                      child: const Text(
+                        'Offline • Fast • Private',
+                        style: TextStyle(color: C.text2, fontSize: 12.5, letterSpacing: 0.8),
+                      ),
+                    ),
+                    const SizedBox(height: 26),
+                    SizedBox(
+                      width: 132,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: LinearProgressIndicator(
+                          value: t.clamp(0.0, 1.0),
+                          minHeight: 3,
+                          color: C.cyan,
+                          backgroundColor: Colors.white.o(0.08),
+                        ),
+                      ),
+                    ),
                   ]),
                 ),
               ]),
@@ -102,18 +134,12 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
       ),
     );
   }
-}
 
-class _ArcPainter extends CustomPainter {
-  final double p, pulse;
-  final Color c;
-  _ArcPainter(this.p, this.pulse, this.c);
-  @override
-  void paint(Canvas canvas, Size s) {
-    final r = Rect.fromCircle(center: Offset(s.width / 2, s.height / 2), radius: s.width / 2 - 4 + 4 * pulse);
-    canvas.drawArc(r, -math.pi / 2, math.pi * 2 * p, false, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.2..strokeCap = StrokeCap.round..color = c.o(0.9 - 0.4 * pulse));
-  }
-
-  @override
-  bool shouldRepaint(covariant _ArcPainter o) => o.p != p || o.pulse != pulse || o.c != c;
+  Widget _glow(double s, Color c) => RepaintBoundary(
+        child: Container(
+          width: s,
+          height: s,
+          decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [c, c.o(0)])),
+        ),
+      );
 }

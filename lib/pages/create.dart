@@ -108,14 +108,14 @@ class _CreatePageState extends State<CreatePage> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<OpState>(
-      valueListenable: app.op,
-      builder: (context, o, _) {
-        final busy = o.running;
+    // Forms/buttons listen to runningN (changes only on start/stop transitions).
+    // LiveOpPanel listens to app.op itself, so per-contact events rebuild ONLY the panel.
+    return ValueListenableBuilder<bool>(
+      valueListenable: app.runningN,
+      builder: (context, busy, _) {
         final n = _n;
         final p = _phone.text.trim();
         final show = validPhone(p) && n >= 1 && n <= kMaxPerRun && rangeFits(p, n);
-        final last = o.kind == OpKind.create && !o.running && o.phase != OpPhase.idle;
         return PageScaffold(
           title: 'nav_create'.tr,
           subtitle: 'create_sub'.tr,
@@ -172,16 +172,12 @@ class _CreatePageState extends State<CreatePage> {
                 ]),
               ),
             ),
-            if (last) ...[
-              SectionTitle('last_result'.tr),
-              Row(children: [
-                StatTile(label: 'created'.tr, value: o.created, color: C.ok),
-                const SizedBox(width: 10),
-                StatTile(label: 'skipped'.tr, value: o.skipped, color: C.warn),
-                const SizedBox(width: 10),
-                StatTile(label: 'failed'.tr, value: o.failed, color: C.err),
-              ]),
-            ],
+            const SizedBox(height: 14),
+            // Fixed slot (always present): live per-contact counters while running + final result.
+            ValueListenableBuilder<OpState>(
+              valueListenable: app.op,
+              builder: (context, o, _) => LiveOpPanel(op: o, kind: OpKind.create),
+            ),
             const SizedBox(height: 14),
             Glass(padding: const EdgeInsets.all(14), child: Text('authorized_note'.tr, style: const TextStyle(color: C.text2, fontSize: 12, height: 1.6))),
           ],
