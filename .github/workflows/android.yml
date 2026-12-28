@@ -88,6 +88,14 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
+      - name: APK checksum
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          ls -lh "$APK"
+          HASH=$(sha256sum "$APK" | cut -d' ' -f1)
+          echo "APK_SHA256=$HASH" >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::APK_SHA256 $HASH"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
