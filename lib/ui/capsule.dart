@@ -5,6 +5,7 @@ import '../core/bridge.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
+import 'engines.dart';
 import 'widgets.dart';
 
 /// One glass capsule: device contact count + live status. Opens a panel automatically while an operation runs.
@@ -150,6 +151,18 @@ class _OpCapsuleState extends State<OpCapsule> {
               ]),
               const SizedBox(height: 12),
               ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: o.running && o.total == 0 ? null : (o.running ? frac : 1), minHeight: 6, color: col, backgroundColor: Colors.white12)),
+              if (isCreate && o.engines.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                EngineStrip(engines: o.engines),
+                const SizedBox(height: 4),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(
+                    'M01–M${o.engines.length.toString().padLeft(2, '0')}  •  ${o.rate.toStringAsFixed(0)}/s${o.paused ? '  •  ${'paused_label'.tr}' : ''}',
+                    style: const TextStyle(color: C.text2, fontSize: 11),
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               Directionality(
                 textDirection: TextDirection.ltr,
@@ -160,7 +173,14 @@ class _OpCapsuleState extends State<OpCapsule> {
               ),
               if (err && o.message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(o.message == 'perm' ? 'perm_denied'.tr : o.message, style: const TextStyle(color: C.err, fontSize: 12))),
               if (err && o.message.startsWith('blocked')) ...[const SizedBox(height: 10), GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings)],
-              if (o.running) ...[const SizedBox(height: 12), GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: app.stop)],
+              if (o.running && isCreate) ...[
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: GlassButton(label: o.paused ? 'resume'.tr : 'pause'.tr, icon: o.paused ? Icons.play_arrow_rounded : Icons.pause_rounded, color: C.warn, onPressed: o.paused ? app.resumeRun : app.pause)),
+                  const SizedBox(width: 10),
+                  Expanded(child: GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: app.stop)),
+                ]),
+              ] else if (o.running) ...[const SizedBox(height: 12), GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: app.stop)],
               if (done || stopped || err) Padding(padding: const EdgeInsets.only(top: 6), child: Align(alignment: AlignmentDirectional.centerEnd, child: Pressable(onTap: () => setState(() => panel = ''), child: Text('close'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w700))))),
             ]),
           );
