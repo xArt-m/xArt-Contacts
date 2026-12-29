@@ -58,6 +58,12 @@ flutter {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.mockito:mockito-core:5.14.2")
+}
+
+testOptions {
+    unitTests.isIncludeAndroidResources = true
 }
 
 tasks.withType<org.gradle.api.tasks.testing.Test> {
