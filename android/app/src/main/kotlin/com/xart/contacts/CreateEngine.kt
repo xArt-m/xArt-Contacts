@@ -222,6 +222,7 @@ class CreateEngine(
             // Contacts are validated once during run preparation. Rebuilding an
             // operation list must not repeat validation for every batch/retry.
             val contact = contacts[k]
+            val rawIndex = ops.size
             rawPositions[k] = rawIndex
             ops.add(
                 ContentProviderOperation.newInsert(raw)
