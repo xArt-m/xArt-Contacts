@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xart_contacts/core/state.dart';
 import 'package:xart_contacts/ui/splash.dart';
 import 'package:xart_contacts/ui/widgets.dart';
+import 'package:xart_contacts/ui/capsule.dart';
 
 Widget wrap(Widget child) => MaterialApp(
       home: Scaffold(
@@ -50,8 +51,8 @@ void main() {
     expect(done, 0);
     await t.pump(SplashOverlay.kDuration + const Duration(milliseconds: 50));
     expect(done, 1);
-    // hard requirement from the user: the intro must NOT be a multi-second show
-    expect(SplashOverlay.kDuration, lessThanOrEqualTo(const Duration(milliseconds: 1200)));
+    // cinematic but short: must NOT be a multi-second show
+    expect(SplashOverlay.kDuration, lessThanOrEqualTo(const Duration(milliseconds: 1600)));
   });
 
   testWidgets('splash can be skipped with a tap', (t) async {
@@ -71,5 +72,19 @@ void main() {
     expect(find.text('ادامه'), findsOneWidget); // resume (fa default)
     await t.tap(find.text('ادامه'));
     expect(toggles, 1);
+  });
+
+  testWidgets('HyperIsland capsule morphs to live counter and opens op panel', (t) async {
+    app.op.value = const OpState(kind: OpKind.create, phase: OpPhase.running, total: 100, processed: 3, created: 3, rate: 42, instantRate: 55);
+    addTearDown(() => app.op.value = const OpState());
+    await t.pumpWidget(wrap(const OpCapsule()));
+    await t.pump();
+    // collapsed live state shows processed/total
+    expect(find.text('3/100'), findsWidgets);
+    // trigger a phase change so the panel opens (running -> paused keeps it open)
+    app.op.value = const OpState(kind: OpKind.create, phase: OpPhase.paused, total: 100, processed: 3, created: 3, rate: 42, instantRate: 55);
+    await t.pump(const Duration(milliseconds: 500));
+    await t.pump();
+    expect(find.byIcon(Icons.pause_circle_filled_rounded), findsWidgets);
   });
 }

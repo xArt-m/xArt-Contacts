@@ -132,6 +132,17 @@ OpState applyOpProgress(OpState o, String e, Map<String, dynamic> d) {
   return o;
 }
 
+/// Crash-recovery rule: an operation that was running/paused when the process
+/// died is reported as stopped-with-recovery-note on next launch (the native
+/// engine cannot survive process death, so nothing is ever claimed as done).
+/// Terminal states pass through unchanged. Pure + testable.
+OpState recoveredOp(OpState saved) {
+  if (saved.phase == OpPhase.running || saved.phase == OpPhase.paused) {
+    return saved.copy(phase: OpPhase.stopped, message: 'recovered_op');
+  }
+  return saved;
+}
+
 class AppState extends ChangeNotifier {
   final ValueNotifier<String> langN = ValueNotifier<String>('fa');
   final ValueNotifier<OpState> op = ValueNotifier<OpState>(const OpState());
@@ -142,9 +153,42 @@ class AppState extends ChangeNotifier {
   final ValueNotifier<bool> runningN = ValueNotifier<bool>(false);
 
   void _setOp(OpState v) {
+    final prev = op.value;
     op.value = v;
     final r = v.running;
     if (runningN.value != r) runningN.value = r;
+    if (booted && (v.phase != prev.phase || (v.processed != prev.processed && v.processed % 100 == 0))) {
+      _persistOp(v);
+    }
+  }
+
+  void _persistOp(OpState v) {
+    SharedPreferences.getInstance().then((p) async {
+      await p.setString('op_kind', v.kind.name);
+      await p.setString('op_phase', v.phase.name);
+      await p.setInt('op_total', v.total);
+      await p.setInt('op_processed', v.processed);
+      await p.setInt('op_created', v.created);
+      await p.setInt('op_skipped', v.skipped);
+      await p.setInt('op_deleted', v.deleted);
+      await p.setInt('op_failed', v.failed);
+    }).catchError((_) {});
+  }
+
+  OpState _loadPersistedOp(SharedPreferences p) {
+    OpKind kindFor(String? n) => OpKind.values.firstWhere((e) => e.name == n, orElse: () => OpKind.none);
+    OpPhase phaseFor(String? n) => OpPhase.values.firstWhere((e) => e.name == n, orElse: () => OpPhase.idle);
+    final saved = OpState(
+      kind: kindFor(p.getString('op_kind')),
+      phase: phaseFor(p.getString('op_phase')),
+      total: p.getInt('op_total') ?? 0,
+      processed: p.getInt('op_processed') ?? 0,
+      created: p.getInt('op_created') ?? 0,
+      skipped: p.getInt('op_skipped') ?? 0,
+      deleted: p.getInt('op_deleted') ?? 0,
+      failed: p.getInt('op_failed') ?? 0,
+    );
+    return recoveredOp(saved);
   }
   final ValueNotifier<int> deviceCount = ValueNotifier<int>(-1); // -1 = unknown yet
   String lang = 'fa';
@@ -182,6 +226,11 @@ class AppState extends ChangeNotifier {
     ThemeCfg.index.value = themeIdx;
     Bridge.init();
     Bridge.onEvent = _onEvent;
+    final restored = _loadPersistedOp(p);
+    if (restored.phase != OpPhase.idle) {
+      op.value = restored;
+      runningN.value = restored.running;
+    }
     booted = true;
     notifyListeners();
   }

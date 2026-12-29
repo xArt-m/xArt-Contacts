@@ -31,8 +31,8 @@ android {
         applicationId = "com.xart.contacts"
         minSdk = 23
         targetSdk = 35
-        versionCode = 8
-        versionName = "4.3.1"
+        versionCode = 9
+        versionName = "4.4.0"
     }
 
     compileOptions {

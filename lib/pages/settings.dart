@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/bridge.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
 import '../ui/widgets.dart';
 
-const String kVersion = '4.3.1';
-const int kBuildNo = 8;
+const String kVersion = '4.4.0';
+const int kBuildNo = 9;
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -73,6 +74,8 @@ class SettingsPage extends StatelessWidget {
               ]),
             ]),
           ),
+          SectionTitle('performance'.tr),
+          const _PerfCard(),
           SectionTitle('privacy'.tr),
           Glass(child: Text('privacy_text'.tr, style: const TextStyle(color: C.text2, height: 1.6, fontSize: 12.5))),
           SectionTitle('about'.tr),
@@ -95,3 +98,69 @@ class SettingsPage extends StatelessWidget {
     );
   }
 }
+
+/// Engine performance: last on-device benchmark result + run button.
+/// The benchmark itself (create -> verify -> delete -> verify) is real and
+/// lives in widgets.showBenchmarkDialog; this card only displays/stores nothing.
+class _PerfCard extends StatefulWidget {
+  const _PerfCard();
+  @override
+  State<_PerfCard> createState() => _PerfCardState();
+}
+
+class _PerfCardState extends State<_PerfCard> {
+  String? _summary;
+  int _when = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        _summary = p.getString('bench_summary');
+        _when = p.getInt('bench_when') ?? 0;
+      });
+    } catch (_) {}
+  }
+
+  String _fmtWhen(int ms) {
+    if (ms <= 0) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) => Glass(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Icon(Icons.speed_rounded, color: C.cyan),
+            const SizedBox(width: 10),
+            Expanded(child: Text('last_benchmark'.tr, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5))),
+          ]),
+          const SizedBox(height: 8),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text(_summary ?? 'no_benchmark'.tr, style: const TextStyle(color: C.text2, fontSize: 12.5, height: 1.5)),
+          ),
+          if (_when > 0) Text(_fmtWhen(_when), style: const TextStyle(color: C.text2, fontSize: 11.5)),
+          const SizedBox(height: 6),
+          Text('perf_hint'.tr, style: const TextStyle(color: C.text2, fontSize: 12, height: 1.5)),
+          const SizedBox(height: 12),
+          GlassButton(
+            label: 'bench_run'.tr,
+            icon: Icons.play_arrow_rounded,
+            color: C.cyan,
+            onPressed: () async {
+              await showBenchmarkDialog(context, initialPhone: app.lastPhone);
+              _load();
+            },
+          ),
+        ]),
+      );

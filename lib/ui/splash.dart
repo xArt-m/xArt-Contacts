@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
 import '../core/theme.dart';
 
-/// Intro (v4.2, completely replaced): a short, calm 1.15s reveal —
-/// logo gently scales/fades in, the wordmark rises once, a hairline progress
-/// bar fills, then everything fades out. No spinning letters, no morphing
-/// text measured with TextPainter every frame, no ring drawing.
-/// Tap anywhere to skip.
+/// Cinematic intro (v4.4): a short 1.5s premium reveal —
+/// the logo settles in with a soft light sweep, the "xArt" wordmark letters
+/// rise in one by one, "CONTACTS" tracks out beneath them, a hairline grows,
+/// then the whole frame fades and gently scales away. No face-off morphs, no
+/// ring drawing, no TextPainter measuring, no long artificial wait.
+/// Tap anywhere to skip instantly.
 class SplashOverlay extends StatefulWidget {
   final VoidCallback onDone;
   const SplashOverlay({super.key, required this.onDone});
 
-  /// Total splash duration. Kept short on purpose: the app must feel instant.
-  static const Duration kDuration = Duration(milliseconds: 1150);
+  /// Total splash duration: cinematic but short.
+  static const Duration kDuration = Duration(milliseconds: 1500);
 
   @override
   State<SplashOverlay> createState() => _SplashOverlayState();
@@ -35,8 +36,6 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
 
   void _skip() {
     if (_gone) return;
-    // Jump straight to the end (the final segment is already a fade-out, so the
-    // splash simply disappears) and finish synchronously — deterministic on tap.
     _c.value = 1.0;
     _finish();
   }
@@ -49,6 +48,25 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
 
   double _seg(double t, double a, double b, [Curve cv = Curves.easeOutCubic]) => cv.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
 
+  Widget _glow(double s, Color c) => RepaintBoundary(
+        child: Container(
+          width: s,
+          height: s,
+          decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [c, c.o(0)])),
+        ),
+      );
+
+  Widget _letter(String ch, double t, Color color, double delay) {
+    final p = _seg(t, 0.30 + delay, 0.62 + delay);
+    return Opacity(
+      opacity: p,
+      child: Transform.translate(
+        offset: Offset(0, 14 * (1 - p)),
+        child: Text(ch, style: TextStyle(fontSize: 38, fontWeight: FontWeight.w900, letterSpacing: 0.2, color: color)),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
@@ -58,92 +76,103 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
         animation: _c,
         builder: (context, _) {
           final t = _c.value;
-          final logo = _seg(t, 0.0, 0.38);
-          final title = _seg(t, 0.16, 0.52);
-          final tag = _seg(t, 0.38, 0.68);
-          final fade = 1 - _seg(t, 0.84, 1.0, Curves.easeIn);
+          final logo = _seg(t, 0.0, 0.34);
+          final sweep = _seg(t, 0.28, 0.72, Curves.easeInOutCubic);
+          final contacts = _seg(t, 0.55, 0.85);
+          final line = _seg(t, 0.48, 0.88, Curves.easeInOutCubic);
+          final fade = 1 - _seg(t, 0.86, 1.0, Curves.easeIn);
+          final scaleOut = 1 - 0.035 * _seg(t, 0.86, 1.0, Curves.easeIn);
           return Opacity(
             opacity: fade.clamp(0.0, 1.0),
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.bg2, C.bg, C.bg]),
-              ),
-              child: Stack(children: [
-                // static soft glows (no per-frame repaint work)
-                Positioned(top: -140, right: -110, child: _glow(320, C.blue.o(0.22))),
-                Positioned(bottom: -120, left: -130, child: _glow(300, C.cyan.o(0.14))),
-                Center(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Opacity(
-                      opacity: logo,
-                      child: Transform.scale(
-                        scale: 0.92 + 0.08 * logo,
-                        child: Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(32),
-                            color: Colors.white.o(0.04),
-                            border: Border.all(color: Colors.white.o(0.10)),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(22),
-                            child: Image.asset('assets/icon/logo.png', width: 96, height: 96),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 22),
-                    Opacity(
-                      opacity: title,
-                      child: Transform.translate(
-                        offset: Offset(0, 10 * (1 - title)),
-                        child: Text.rich(
-                          TextSpan(children: [
-                            const TextSpan(text: 'xArt', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, letterSpacing: 0.2, color: Colors.white)),
-                            TextSpan(
-                              text: ' Contacts',
-                              style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, letterSpacing: 0.2, color: C.cyan),
-                            ),
-                          ]),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Opacity(
-                      opacity: tag,
-                      child: const Text(
-                        'Offline • Fast • Private',
-                        style: TextStyle(color: C.text2, fontSize: 12.5, letterSpacing: 0.8),
-                      ),
-                    ),
-                    const SizedBox(height: 26),
-                    SizedBox(
-                      width: 132,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          value: t.clamp(0.0, 1.0),
-                          minHeight: 3,
-                          color: C.cyan,
-                          backgroundColor: Colors.white.o(0.08),
-                        ),
-                      ),
-                    ),
-                  ]),
+            child: Transform.scale(
+              scale: scaleOut,
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.bg2, C.bg, C.bg]),
                 ),
-              ]),
+                child: Stack(children: [
+                  Positioned(top: -150, right: -110, child: _glow(330, C.blue.o(0.20))),
+                  Positioned(bottom: -130, left: -130, child: _glow(310, C.cyan.o(0.13))),
+                  Center(
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Opacity(
+                        opacity: logo,
+                        child: Transform.scale(
+                          scale: 0.94 + 0.06 * logo,
+                          child: Container(
+                            padding: const EdgeInsets.all(15),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(34),
+                              color: Colors.white.o(0.04),
+                              border: Border.all(color: Colors.white.o(0.11)),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(23),
+                              child: SizedBox(
+                                width: 98,
+                                height: 98,
+                                child: Stack(children: [
+                                  Positioned.fill(child: Image.asset('assets/icon/logo.png', fit: BoxFit.cover)),
+                                  // soft light sweep across the logo (clipped, cheap transform only)
+                                  Positioned.fill(
+                                    child: Transform.translate(
+                                      offset: Offset(-140 + 280 * sweep, 0),
+                                      child: Transform.rotate(
+                                        angle: -0.35,
+                                        child: Container(
+                                          width: 44,
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment.centerLeft,
+                                              end: Alignment.centerRight,
+                                              colors: [Colors.transparent, Colors.white.o(0.20 * sweep * (1 - sweep) * 4), Colors.transparent],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          _letter('x', t, C.cyan, 0.0),
+                          _letter('A', t, Colors.white, 0.06),
+                          _letter('r', t, Colors.white, 0.12),
+                          _letter('t', t, Colors.white, 0.18),
+                        ]),
+                      ),
+                      const SizedBox(height: 4),
+                      Opacity(
+                        opacity: contacts,
+                        child: Text(
+                          'CONTACTS',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, letterSpacing: 6 * (1 - contacts) + 1.2, color: C.text2),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Container(
+                        width: 124 * line,
+                        height: 2.5,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(2),
+                          gradient: LinearGradient(colors: [C.blue, C.cyan]),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ]),
+              ),
             ),
           );
         },
       ),
     );
   }
-
-  Widget _glow(double s, Color c) => RepaintBoundary(
-        child: Container(
-          width: s,
-          height: s,
-          decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [c, c.o(0)])),
-        ),
-      );
 }

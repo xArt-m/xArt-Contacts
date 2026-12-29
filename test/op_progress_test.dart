@@ -152,4 +152,20 @@ void main() {
       expect(st.op.value.failedIndexes, [93]);
     });
   });
+
+  group('recoveredOp (crash recovery)', () {
+    test('running/paused saved state becomes stopped+recovered note', () {
+      final r = recoveredOp(const OpState(kind: OpKind.create, phase: OpPhase.running, total: 100, processed: 40, created: 40));
+      expect(r.phase, OpPhase.stopped);
+      expect(r.message, 'recovered_op');
+      expect(r.created, 40);
+      final p2 = recoveredOp(const OpState(kind: OpKind.delete, phase: OpPhase.paused, total: 50, processed: 50, deleted: 50));
+      expect(p2.phase, OpPhase.stopped);
+      expect(p2.message, 'recovered_op');
+    });
+    test('terminal states pass through untouched', () {
+      const done = OpState(kind: OpKind.create, phase: OpPhase.done, total: 5, processed: 5, created: 5);
+      expect(recoveredOp(done), same(done));
+    });
+  });
 }

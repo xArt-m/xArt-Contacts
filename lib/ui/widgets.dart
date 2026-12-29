@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../core/bridge.dart';
+import '../core/gen.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
@@ -310,3 +313,107 @@ class XField extends StatelessWidget {
         ),
       ]);
 }
+
+
+void _saveBenchSummary(OpResult r) {
+  SharedPreferences.getInstance().then((p) async {
+    await p.setString('bench_summary',
+        '${r.d('createRate').toStringAsFixed(1)}/s verified · ${r.i('verifiedCreated')}/${r.i('requested')} · ${r.m['device'] ?? ''}');
+    await p.setInt('bench_when', DateTime.now().millisecondsSinceEpoch);
+  }).catchError((_) {});
+}
+
+  String _fmtBenchReport(OpResult r) {
+    String secs(String k) => '${(r.d(k)).toStringAsFixed(1)}/s';
+    final lines = <String>[
+      '${r.m['device'] ?? ''}',
+      'verifiedCreated: ${r.i('verifiedCreated')} / ${r.i('requested')}',
+      'reportedCreated: ${r.i('createReported')}  duplicates: ${r.i('duplicates')}  failed: ${r.i('failed')}',
+      'prepMs: ${r.i('prepMs')}  insertMs: ${r.i('insertMs')}  verifyMs: ${r.i('verifyMs')}',
+      'createRate(verified): ${secs('createRate')}',
+      'insertRate(verified): ${secs('insertRate')}',
+      'deletedVerified: ${r.i('deletedVerified')}  remaining: ${r.i('remainingAfterDelete')}',
+      'deleteMs: ${r.i('deleteElapsedMs')}  deleteRate: ${secs('deleteRate')}',
+      'totalMs: ${r.i('totalElapsedMs')}  cpuMs: ${r.i('cpuMs')}  ramDeltaKB: ${r.i('ramDeltaKb')}',
+      'batchSize: ${r.i('batchSize')}  bestBatchSize: ${r.i('bestBatchSize')}  batches: ${r.i('batches')}  maxBatchMs: ${r.i('maxBatchMs')}',
+      'providerErrors: ${r.i('providerErrors')}  stopped: ${r.stopped}',
+    ];
+    return lines.join('\n');
+  }
+
+  /// Real on-device benchmark dialog (create -> verify -> delete -> verify).
+Future<void> showBenchmarkDialog(BuildContext context, {String initialPhone = ''}) async {
+    final phoneCtrl = TextEditingController(text: initialPhone);
+    final countCtrl = TextEditingController(text: '1000');
+    var running = false;
+    var report = '';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => Directionality(
+          textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
+          child: AlertDialog(
+            backgroundColor: const Color(0xF0101A2E),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: C.cyan.o(0.5))),
+            title: Text('benchmark'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
+            content: SizedBox(
+              width: 480,
+              child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('bench_note'.tr, style: const TextStyle(color: C.text2, fontSize: 12.5, height: 1.5)),
+                  const SizedBox(height: 10),
+                  XField(label: 'start_phone'.tr, controller: phoneCtrl, type: TextInputType.number, hint: '09120000000', enabled: !running, icon: Icons.phone_iphone_rounded),
+                  const SizedBox(height: 10),
+                  XField(label: 'count'.tr, controller: countCtrl, type: TextInputType.number, enabled: !running, icon: Icons.numbers_rounded),
+                  const SizedBox(height: 12),
+                  if (running)
+                    Row(children: [
+                      SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: C.cyan)),
+                      const SizedBox(width: 12),
+                      Expanded(child: TextButton(onPressed: () => Bridge.stop(), child: Text('stop'.tr, style: TextStyle(color: C.err, fontWeight: FontWeight.w800)))),
+                    ])
+                  else if (report.isNotEmpty)
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: SelectableText(report, style: const TextStyle(fontSize: 12, height: 1.6, fontFamily: 'monospace')),
+                    ),
+                ]),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: running ? null : () => Navigator.pop(ctx), child: Text('close'.tr)),
+              TextButton(
+                onPressed: running
+                    ? null
+                    : () async {
+                        final ph = phoneCtrl.text.trim();
+                        final n = int.tryParse(countCtrl.text.trim()) ?? 0;
+                        if (!validPhone(ph) || n < 1 || !rangeFits(ph, n)) {
+                          setSt(() => report = 'err_phone'.tr);
+                          return;
+                        }
+                        setSt(() {
+                          running = true;
+                          report = '';
+                        });
+                        try {
+                          if (!await Bridge.permissions()) throw 'perm';
+                          final r = await Bridge.benchmark(ph, n, skipNameRow: app.ultraFast);
+                          _saveBenchSummary(r);
+                          if (ctx.mounted) setSt(() => report = _fmtBenchReport(r));
+                        } catch (e) {
+                          if (ctx.mounted) setSt(() => report = '$e');
+                        }
+                        if (ctx.mounted) setSt(() => running = false);
+                      },
+                child: Text('bench_run'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    phoneCtrl.dispose();
+    countCtrl.dispose();
+  }
+

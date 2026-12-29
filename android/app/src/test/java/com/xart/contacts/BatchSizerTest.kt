@@ -26,16 +26,16 @@ class BatchSizerTest {
 
     @Test
     fun fixedCostDominantProvider_picksLargeBatch() {
-        // F=2000ms, w=5ms: B=10 -> ~4.9/s (the regression), B=200 -> ~66/s, B=300 -> ~85/s
+        // F=2000ms, w=5ms: B=10 -> ~4.9/s (the regression), B=200 -> ~66/s, B=500 -> ~111/s
         val sizer = BatchSizer()
         simulate(sizer, 30, fixedMs = 2000.0, perContactMs = 5.0)
-        assertEquals(300, sizer.bestSize)
+        assertEquals(500, sizer.bestSize)
         assertTrue("bestSize must never collapse to the minimum", sizer.bestSize >= 200)
     }
 
     @Test
     fun moderateProvider_picksBestMeasuredThroughput() {
-        // F=100ms, w=25ms: B=100 -> 38.5/s, B=200 -> 39.2/s, B=300 -> 39.5/s
+        // F=100ms, w=25ms: B=100 -> 38.5/s, B=200 -> 39.2/s, B=500 -> 39.7/s
         val sizer = BatchSizer()
         val rates = simulate(sizer, 12, fixedMs = 100.0, perContactMs = 25.0)
         val expectedBest = rates.entries.maxByOrNull { it.value }!!.key
@@ -47,7 +47,7 @@ class BatchSizerTest {
         // F=20ms, w=2ms: bigger is monotonically better up to the cap
         val sizer = BatchSizer()
         simulate(sizer, 12, fixedMs = 20.0, perContactMs = 2.0)
-        assertEquals(300, sizer.bestSize)
+        assertEquals(500, sizer.bestSize)
     }
 
     @Test

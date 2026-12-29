@@ -90,7 +90,7 @@ class BatchSizer {
         private set
     private var bestRate = 0.0
     private var batchNo = 0
-    private val probes = ArrayDeque(listOf(200, 100, 300, 200))
+    private val probes = ArrayDeque(listOf(200, 100, 500, 200))
 
     /** Record a finished batch and return the size for the next one. */
     fun onBatchDone(attempted: Int, durationMs: Double): Int {
@@ -107,9 +107,9 @@ class BatchSizer {
         batchNo++
         current = when {
             probes.isNotEmpty() -> probes.removeFirst()
-            batchNo % 40 == 0 -> (bestSize * 3 / 2).coerceIn(50, 300)
+            batchNo % 40 == 0 -> (bestSize * 3 / 2).coerceIn(50, 500)
             else -> bestSize
-        }.coerceIn(10, 300)
+        }.coerceIn(10, 500)
         return current
     }
 }
@@ -639,6 +639,8 @@ class MainActivity : FlutterActivity() {
 
         val idsWriter = openAppendWriter(idsFile)
         val histWriter = openAppendWriter(historyFile)
+        val sizer = BatchSizer()
+        var batchSize = sizer.current
         try {
             fun buildOps(entries: List<Entry>): Pair<ArrayList<ContentProviderOperation>, IntArray> {
                 val perEntry = (if (skipNameRow) 2 else 3) + if (useNote) 1 else 0
@@ -750,8 +752,6 @@ class MainActivity : FlutterActivity() {
             }
 
             var cursor = 0
-            val sizer = BatchSizer()
-            var batchSize = sizer.current
             while (cursor < steps && !cancelRequested.get()) {
                 waitIfPaused()
                 if (cancelRequested.get()) break
@@ -793,6 +793,7 @@ class MainActivity : FlutterActivity() {
             "elapsedMs" to elapsedMs.toLong(), "prepMs" to prepMs, "insertMs" to insertMsTotal,
             "insertRate" to insertRate, "batches" to batches, "maxBatchMs" to maxBatchMs,
             "providerErrors" to providerErrors, "failedIndexes" to failedIndexes.toList(),
+            "batchSize" to batchSize, "bestBatchSize" to sizer.bestSize,
             "rate" to if (elapsedMs > 0) created * 1000.0 / elapsedMs else 0.0,
             "instantRate" to rate.instant(nowMs()),
             "stopped" to cancelRequested.get(), "error" to if (failed > 0) error else null
@@ -1212,6 +1213,8 @@ class MainActivity : FlutterActivity() {
             "cpuMs" to (Process.getElapsedCpuTime() - cpu0),
             "ramBeforeKb" to ram0, "ramAfterKb" to ramAfter, "ramDeltaKb" to (ramAfter - ram0),
             "device" to "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            "batchSize" to ((createRes["batchSize"] as? Number)?.toInt() ?: 0),
+            "bestBatchSize" to ((createRes["bestBatchSize"] as? Number)?.toInt() ?: 0),
             "batches" to ((createRes["batches"] as? Number)?.toInt() ?: 0),
             "maxBatchMs" to ((createRes["maxBatchMs"] as? Number)?.toLong() ?: 0L),
             "providerErrors" to (((createRes["providerErrors"] as? Number)?.toInt() ?: 0) + delErrors),
