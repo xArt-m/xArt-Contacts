@@ -60,7 +60,7 @@ void main() {
         final lastPhone = phoneAt(start, r.end - 1)!;
         expect(firstPhone, phoneAt(start, r.start));
         expect(lastPhone, phoneAt(start, r.end - 1));
-        expect(nameAt(base, r.start), '${r.start == 0 ? base : '$base ${r.start + 1}'}');
+        expect(nameAt(base, r.start), r.start == 0 ? base : '$base ${r.start + 1}');
         expect(nameAt(base, r.end - 1), '$base ${r.end}');
         // No phone may appear in two engines.
         for (var i = r.start; i < r.end; i++) {

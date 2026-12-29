@@ -314,8 +314,8 @@ class _CreatePageState extends State<CreatePage> {
                 Text('benchmark_matrix_note'.tr, style: const TextStyle(color: C.text2, fontSize: 11.5, height: 1.5)),
                 const SizedBox(height: 12),
                 if (benchRunning)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Center(child: SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2.4, color: C.cyan))),
                   )
                 else

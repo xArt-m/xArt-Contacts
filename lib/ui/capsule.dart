@@ -209,7 +209,7 @@ class _OpCapsuleState extends State<OpCapsule> {
                 ),
               ),
               if (err && o.message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(o.message == 'perm' ? 'perm_denied'.tr : o.message, style: const TextStyle(color: C.err, fontSize: 12))),
-              if (engineError != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(engineError!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.err, fontSize: 11))),
+              if (engineError != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(engineError, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.err, fontSize: 11))),
               if (err && o.message.startsWith('blocked')) ...[const SizedBox(height: 10), GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings)],
               if (o.running && isCreate) ...[
                 const SizedBox(height: 12),
