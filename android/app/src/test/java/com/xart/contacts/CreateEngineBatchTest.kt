@@ -56,8 +56,8 @@ class CreateEngineBatchTest {
                 arrayOf(
                     ContactsContract.Data.RAW_CONTACT_ID,
                     ContactsContract.Data.MIMETYPE,
-                    ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    // DISPLAY_NAME and Phone.NUMBER are aliases for DATA1.
+                    ContactsContract.Data.DATA1,
                 ),
             )
             for (id in wanted) {
@@ -68,14 +68,12 @@ class CreateEngineBatchTest {
                         id,
                         ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
                         contact.name,
-                        null,
                     ),
                 )
                 cursor.addRow(
                     arrayOf<Any?>(
                         id,
                         ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE,
-                        null,
                         contact.phone,
                     ),
                 )

@@ -281,8 +281,8 @@ class CreateEngine(
             ContactsContract.Data.CONTENT_URI,
             arrayOf(
                 ContactsContract.Data.MIMETYPE,
-                ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                // DISPLAY_NAME and Phone.NUMBER are both Data.DATA1.
+                ContactsContract.Data.DATA1,
             ),
             "${ContactsContract.Data.RAW_CONTACT_ID}=? AND (${ContactsContract.Data.MIMETYPE}=? OR ${ContactsContract.Data.MIMETYPE}=?)",
             arrayOf(
@@ -292,12 +292,11 @@ class CreateEngine(
             ), null,
         )?.use { c ->
             val typeCol = c.getColumnIndexOrThrow(ContactsContract.Data.MIMETYPE)
-            val nameCol = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME)
-            val phoneCol = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val valueCol = c.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
             while (c.moveToNext()) {
                 when (c.getString(typeCol)) {
-                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> name = c.getString(nameCol)
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE -> phone = c.getString(phoneCol)
+                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> name = c.getString(valueCol)
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE -> phone = c.getString(valueCol)
                 }
             }
         }
@@ -453,8 +452,9 @@ class CreateEngine(
                     arrayOf(
                         ContactsContract.Data.RAW_CONTACT_ID,
                         ContactsContract.Data.MIMETYPE,
-                        ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME,
-                        ContactsContract.CommonDataKinds.Phone.NUMBER,
+                        // Both kind columns map to DATA1; requesting both
+                        // creates duplicate column names in some Providers.
+                        ContactsContract.Data.DATA1,
                     ),
                     "${ContactsContract.Data.RAW_CONTACT_ID} IN (${chunk.joinToString(",")}) AND (${ContactsContract.Data.MIMETYPE}=? OR ${ContactsContract.Data.MIMETYPE}=?)",
                     arrayOf(
@@ -464,16 +464,15 @@ class CreateEngine(
                 )?.use { c ->
                     val idCol = c.getColumnIndexOrThrow(ContactsContract.Data.RAW_CONTACT_ID)
                     val typeCol = c.getColumnIndexOrThrow(ContactsContract.Data.MIMETYPE)
-                    val nameCol = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME)
-                    val phoneCol = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    val valueCol = c.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
                     while (c.moveToNext()) {
                         val id = c.getLong(idCol)
                         val old = rows[id]
                         when (c.getString(typeCol)) {
                             ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE ->
-                                rows[id] = ContactRows(c.getString(nameCol), old?.phone)
+                                rows[id] = ContactRows(c.getString(valueCol), old?.phone)
                             ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE ->
-                                rows[id] = ContactRows(old?.name, c.getString(phoneCol))
+                                rows[id] = ContactRows(old?.name, c.getString(valueCol))
                         }
                     }
                 }
