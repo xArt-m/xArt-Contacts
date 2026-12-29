@@ -164,3 +164,4 @@ class _PerfCardState extends State<_PerfCard> {
           ),
         ]),
       );
+}
