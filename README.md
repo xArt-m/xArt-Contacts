@@ -1,33 +1,32 @@
 # xArt Contacts 5.0.0
 
-ساخت و حذف انبوه مخاطب با موتور موازی **۲۰ بخشی**، کاملاً آفلاین. Package: `com.xart.contacts` — نام: `xArt Contacts` — نسخه: `5.0.0+6`.
+ساخت و حذف انبوه مخاطب با مسیر Native ثابت و آفلاین. Package: `com.xart.contacts` — نام: `xArt Contacts` — نسخه: `5.0.0+6`.
 
-## تغییرات 5.0.0 — موتور ۲۰ بخشی
-- **دقیقاً ۲۰ موتور منطقی:** هر درخواست قبل از اجرا به ۲۰ محدودهٔ قطعی، متعادل و بدون هم‌پوشانی تقسیم می‌شود (`base = count ~/ 20`، باقی‌مانده به موتورهای اول). تقسیم ۱۰٬۰۰۰ مخاطب در کسری از ثانیه انجام می‌شود و هر موتور دقیقاً ۵۰۰ مخاطب دارد.
-- **نام و شماره همیشه جفت و یکتا:** نام و شمارهٔ هر مخاطب فقط از اندیس سراسری همان موتور ساخته می‌شود؛ محدوده‌ها range-bound هستند و هیچ‌وقت بین موتورها جابه‌جا نمی‌شوند. حالت بدون‌نام وجود ندارد.
-- **شروع هم‌زمان و نویسنده‌های تطبیقی:** ۲۰ موتور از یک گیت مشترک آزاد می‌شوند و یک صف محدود را تغذیه می‌کنند. تعداد نویسنده‌های واقعی Provider بین ۱ تا ۸ و بر اساس تأخیر اندازه‌گیری‌شده تنظیم می‌شود؛ ۲۰ موتور به معنی ۲۰ نویسندهٔ کورکورانه نیست.
-- **موفقیت مستقل و Provider-verified:** هر مخاطب جداگانه ثبت می‌شود. «ساخته‌شده» فقط پس از کوئری تازهٔ Provider و پیدا شدن raw contact، نام دقیق و شمارهٔ همان مخاطب شمارش می‌شود. Batch ناموفق نصف/بازیابی می‌شود و هرگز کورکورانه موفق حساب نمی‌شود.
-- **شمارندهٔ تک‌به‌تک:** counters جهانی و هر موتور یکی‌یکی پس از تأیید هر مخاطب به‌روز می‌شوند؛ retry یک اندیس، وضعیت قبلی را جایگزین می‌کند و دوبار شمارش نمی‌کند. رویدادهای `contactResult` اختیاری نیز همین counters را تک‌به‌تک گزارش می‌دهند.
-- **توقف / مکث / ادامه / retry / بازیابی:** وضعیت هر اندیس در `engine_ledger.txt` و مارکرهای یکتای `SOURCE_ID`/Note ذخیره می‌شود. بعد از بستن برنامه یا کشته‌شدن پروسس، ادامه فقط مخاطبان unresolved/failed را retry می‌کند و مخاطبان موفق را دوباره نمی‌سازد. سطر‌های ناقص partial write در صورت ممکن بودن تعمیر می‌شوند.
-- **HyperIsland و داشبورد زنده:** ۲۰ چیپ موتور با وضعیت، range، created/failed و خطا؛ plus requested/created/remaining/failed، سرعت لحظه‌ای و متوسط، elapsed، ETA، progress و دکمه‌های pause/resume/stop.
-- **بنچمارک واقعی دستگاه:** اندازه‌های ۵۰۰ / ۱۰۰۰ / ۵۰۰۰ / ۱۰۰۰۰ و ماتریس نویسنده/اندازهٔ Batch (۱/۲/۴/۸ و ۵۰/۱۰۰/۲۰۰). هر اندازه ساخته، per-contact verify و سپس با delete تأییدشده پاک می‌شود. گزارش در `benchmark_report.txt` و در UI قابل مشاهده/انتخاب است؛ اگر حذف ناقص بماند، بنچمارک متوقف می‌شود تا اندازه‌گیری بعدیduplicate نشود.
-- **قابلیت‌های قبلی حفظ شده:** preview، حذف همه/بازه، history/number management، صفحه‌های delete/settings/numbers و تم سیاه مینیمال.
+## تغییرات مسیر ثبت
+- **۲۰ محدودهٔ منطقی حفظ شده:** تقسیم deterministic و بدون هم‌پوشانی برای dashboard و ownership ادامه دارد؛ این محدوده‌ها به معنی ۲۰ thread یا ۲۰ نویسنده نیستند.
+- **Batch ثابت ۵۰ در مسیر عادی:** یک فراخوانی MethodChannel برای کل اجرا، تولید و اعتبارسنجی یک‌بار، سپس ۲۰۰ واحد ۵۰ تایی برای ۱۰٬۰۰۰ مخاطب. برای تعداد غیرمضرب ۵۰ فقط آخرین واحد کوتاه می‌شود و مخاطب جعلی ساخته نمی‌شود.
+- **یک نویسندهٔ Native در مسیر عادی:** producer روی worker موجود MainActivity عملیات بعدی را آماده می‌کند و صف bounded بین writerها قرار دارد. تعداد ۱/۲/۴/۸ فقط برای بنچمارک قابل مقایسه است؛ adaptive batch-size و تأخیر ثابت بین Batchها وجود ندارد.
+- **کمتر شدن عملیات Provider:** برای هر مخاطب جدید سه عملیات (raw contact، نام، تلفن) ساخته می‌شود. `SOURCE_ID` ownership marker است؛ fallbackNote برای مخاطبان قدیمی نسخه‌های قبل حفظ شده است.
+- **موفقیت Provider-verified:** هر مخاطب فقط پس از پیدا شدن raw contact زنده، نام دقیق و شمارهٔ تأییدشده در Provider شمارش می‌شود. نتیجهٔ هر contact جداگانه اعمال می‌شود و خطاها مخفی نمی‌شوند.
+- **کنترل منابع و persistence:** validation و تولید داده قبل از شروع writers انجام می‌شود؛ ID file در پایان یک‌بار نوشته می‌شود و ledger حداکثر هر ۵ ثانیه به‌روز می‌شود. duplicate pre-scan از تکرار بعد از kill جلوگیری می‌کند.
+- **HyperIsland و dashboard:** completed/total batches، مخاطبان تأییدشده، سرعت، elapsed، خطاها، writers و وضعیت ۲۰ موتور نمایش داده می‌شود. رویداد detailed per-contact فقط diagnostic است و در مسیر سریع استفاده نمی‌شود.
+- **بنچمارک دستگاه:** دکمهٔ مقایسهٔ Batchهای ۱۰/۲۵/۵۰/۱۰۰/۲۰۰ روی ۱۰٬۰۰۰ مخاطب، علاوه بر ماتریس writers موجود است. هر run ایجاد، verification و delete تأییدشده دارد و گزارش `benchmark_report.txt` زمان prep/native/verification، transactions، queries و خطاها را ثبت می‌کند.
+- **قابلیت‌های قبلی حفظ شده:** preview، حذف همه/بازه، history/number management، صفحه‌های delete/settings/numbers و تم.
 
 ## بیلد و CI
 Push به `main` یا `workflow_dispatch` روی branch ← Actions:
 1. `flutter analyze`
 2. `flutter test`
-3. `cd android && ./gradlew :app:testDebugUnitTest --tests 'com.xart.contacts.*'` (تست‌های خالص Kotlin برای partition، identity و accounting)
+3. `cd android && ./gradlew :app:testDebugUnitTest --tests 'com.xart.contacts.*'` (partition، identity، accounting و fixed-batch planner)
 4. `flutter build apk --release`
 5. بررسی یکپارچگی ZIP، امضای APK، package/activity و checksum فایل APK دانلودشده از release
 
-خروجی‌ها به عنوان assets release `v5.0.0` منتشر می‌شوند: `app-release.apk`، `app-release.apk.sha256` و فایلهای diagnostics (`analysis.txt`، `test.txt`، `gradle-test.txt`، `build-apk.txt` و `apk-validation.txt`). اگر secret امضا موجود نباشد، CI از debug keystore برای APK قابل نصب استفاده می‌کند.
+خروجی‌ها به عنوان assets release `v5.0.0` منتشر می‌شوند: `app-release.apk`، `app-release.apk.sha256` و diagnostics (`analysis.txt`، `test.txt`، `gradle-test.txt`، `build-apk.txt` و `apk-validation.txt`). اگر secret امضا موجود نباشد، CI از debug keystore برای APK قابل نصب استفاده می‌کند.
 
 ## وضعیت صادقانهٔ validation
-- Kotlin native در این workspace با Kotlin compiler و stubهای Android/Flutter API کامپایل شد؛ ۱۴ تست خالص Kotlin پاس شد.
-- تست‌های simulated correctness (not device proof) پاس شدند: ۵۰۰ مخاطب با ۲۰ موتور و detailed events، جلوگیری از duplicate، cancel/resume، retry بعد از partial write، scale ۱۰٬۰۰۰ و benchmark matrix با delete تأییدشده.
-- Flutter analyze/tests، APK build و اعتبارسنجی استاتیک APK توسط CI انجام می‌شود؛ نصب APK روی دستگاه هنوز اثبات نشده است. **هیچ دستگاه Android واقعی یا ADB در این محیط در دسترس نیست؛ بنابراین benchmark سرعت واقعی دستگاه، گزارش ۱۰٬۰۰۰ مخاطب واقعی و اثبات acceptance هنوز انجام نشده و ادعا نمی‌شود.** سرعت واقعی به ROM/CPU/Provider وابسته است و باید با بنچمارک داخلی روی گوشی اندازه‌گیری شود.
+- CI analyzer، Dart tests، Kotlin unit tests، release build و static APK validation اجرا می‌کند. تست pure ثابت می‌کند ۱۰٬۰۰۰ contact به دقیقاً ۲۰۰ batch از ۵۰ contact تبدیل می‌شود.
+- **هیچ دستگاه Android واقعی یا ADB در این محیط در دسترس نیست.** بنابراین نصب APK، رفتار واقعی Contacts Provider، سرعت دستگاه و نتیجهٔ ۱۰٬۰۰۰ مخاطب روی گوشی هنوز اثبات نشده و به‌عنوان نتیجهٔ دستگاه ادعا نمی‌شود. برای اندازه‌گیری واقعی از دکمهٔ بنچمارک داخل اپ استفاده کنید؛ گزارش شامل device model و metrics است.
 - فقط برای شماره‌هایی استفاده کنید که مالک آن‌ها هستید یا اجازهٔ ذخیره‌شان را دارید.
 
 ## ساختار
-`android/.../CreateEngine.kt` ( coordinator ۲۰ موتور + ledger + benchmark) · `EnginePrimitives.kt` (identity/accounting خالص) · `EnginePartition.kt` (partition قطعی) · `MainActivity.kt` (MethodChannel + حذف) · `lib/core/` · `lib/ui/` · `lib/pages/` · `tools/make_icon.py`
+`android/.../CreateEngine.kt` (fixed-batch producer/writer + ledger + benchmark) · `EnginePrimitives.kt` (identity/accounting/batching خالص) · `EnginePartition.kt` (logical partition) · `MainActivity.kt` (MethodChannel + delete) · `lib/core/` · `lib/ui/` · `lib/pages/` · `tools/make_icon.py`

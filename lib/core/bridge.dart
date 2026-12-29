@@ -24,8 +24,8 @@ class Bridge {
 
   static Future<bool> permissions() async => await _ch.invokeMethod<bool>('requestPermissions') ?? false;
 
-  /// Starts the 20-engine parallel create run. [writers] 0 = auto (adaptive),
-  /// [engines] logical engines (default 20), [batchSize] contacts per transaction.
+  /// Starts one native run with one MethodChannel call. The interactive path is
+  /// fixed to 50-contact batches and one Provider writer; logical ranges remain 20.
   static Future<OpResult> create({
     required String phone,
     required String name,

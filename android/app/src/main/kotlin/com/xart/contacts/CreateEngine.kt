@@ -4,13 +4,10 @@ import android.content.ContentProviderOperation
 import android.content.ContentResolver
 import android.provider.ContactsContract
 import java.io.File
-import java.util.ArrayDeque
 import java.util.Collections
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,10 +23,9 @@ import kotlin.concurrent.withLock
  *  - [EnginePartition] splits `[0, count)` into exactly 20 deterministic,
  *    balanced, non-overlapping ranges before execution. Names and phones are
  *    derived from the global index, so pairing cannot drift between engines.
- *  - 20 logical engine threads wait on one common start gate. They feed one
- *    bounded queue drained by a bounded pool of physical writers. The active
- *    writer count is adaptive (or fixed for benchmarks); 20 logical engines
- *    never means 20 blind Provider writers.
+ *  - Contacts are generated and validated once, then split into fixed-size
+ *    work units. One producer feeds a bounded in-flight queue to a fixed pool
+ *    of physical writers (one by default); logical engine ranges are not threads.
  *  - Every contact is resolved independently. A contact is CREATED only after
  *    a fresh Provider query finds its raw contact, its exact name and its
  *    phone number. Counters are updated one contact at a time, never by batch.
@@ -53,7 +49,7 @@ class CreateEngine(
         const val MAX_CONTACTS = 100000
         private const val QUEUE_CAPACITY = 32
         private const val PROGRESS_INTERVAL_NS = 100_000_000L
-        private const val PERSIST_INTERVAL_NS = 2_000_000_000L
+        private const val PERSIST_INTERVAL_NS = 5_000_000_000L
         private const val MARKER_PREFIX = EnginePrimitives.MARKER_PREFIX
     }
 
@@ -98,7 +94,6 @@ class CreateEngine(
         val contacts: List<EnginePrimitives.Contact>,
         val ops: ArrayList<ContentProviderOperation>,
         val rawPositions: IntArray,
-        val future: CompletableFuture<BatchResult>,
     )
 
     private data class BatchResult(
@@ -118,7 +113,6 @@ class CreateEngine(
     // ------------------------------------------------------------ shared state
     private val cancelRequested = AtomicBoolean(false)
     private val paused = AtomicBoolean(false)
-    private val enginesDone = AtomicBoolean(false)
     private val pauseLock = ReentrantLock()
     private val pauseCond = pauseLock.newCondition()
     private val runLock = Any()
@@ -134,28 +128,15 @@ class CreateEngine(
     private val ledger = ConcurrentHashMap<Int, LedgerEntry>()
     private val ledgerFile by lazy { File(stateFile.parentFile, "engine_ledger.txt") }
 
-    private val idsLock = Any()
-    private val pendingIds = ArrayList<Long>()
     private val persistLock = Any()
     private val emitLock = Any()
     private var lastEmitNanos = 0L
     private var lastPersistNanos = 0L
     @Volatile private var commonStartNanos = 0L
 
-    // Adaptive physical writer control (logical engines are not writers).
-    private val slotLock = ReentrantLock()
-    private val slotCond = slotLock.newCondition()
-    @Volatile private var activeWriters = 4
-    private var runningWriters = 0
-    private val adaptive = AtomicBoolean(true)
-
+    // Fixed physical writer count; logical engine ranges are not threads.
+    @Volatile private var activeWriters = 1
     private val currentBatchSize = AtomicInteger(DEFAULT_BATCH_SIZE)
-    private var maxBatchSize = DEFAULT_BATCH_SIZE
-
-    private val statsLock = ReentrantLock()
-    private val latenciesPerContact = ArrayDeque<Double>()
-    private var completions = 0
-    private var successStreak = 0
 
     // Fixed-size batch pipeline metrics. These are measured, not estimated.
     private val completedBatches = AtomicInteger(0)
@@ -163,6 +144,8 @@ class CreateEngine(
     private val nativeNanos = AtomicLong(0L)
     private val verificationNanos = AtomicLong(0L)
     private val batchPrepareNanos = AtomicLong(0L)
+    private val providerTransactions = AtomicInteger(0)
+    private val providerQueries = AtomicInteger(0)
 
     private val errors = Collections.synchronizedList(ArrayList<String>())
 
@@ -182,7 +165,6 @@ class CreateEngine(
         cancelRequested.set(true)
         paused.set(false)
         pauseLock.withLock { pauseCond.signalAll() }
-        slotLock.withLock { slotCond.signalAll() }
     }
 
     fun isPaused(): Boolean = paused.get()
@@ -191,9 +173,27 @@ class CreateEngine(
     private fun contactFor(p: RunParams, engineId: Int, index: Int): EnginePrimitives.Contact =
         EnginePrimitives.contact(p.batchId, engineId, p.firstNumber, p.phoneLen, p.baseName, index)
 
+    private fun query(
+        uri: android.net.Uri,
+        projection: Array<String>?,
+        selection: String?,
+        selectionArgs: Array<String>?,
+        sortOrder: String?,
+    ): android.database.Cursor? {
+        providerQueries.incrementAndGet()
+        return resolver.query(uri, projection, selection, selectionArgs, sortOrder)
+    }
+
+    private fun applyBatch(
+        ops: ArrayList<ContentProviderOperation>,
+    ): Array<android.content.ContentProviderResult> {
+        providerTransactions.incrementAndGet()
+        return resolver.applyBatch(ContactsContract.AUTHORITY, ops)
+    }
+
     private fun existingKeys(): HashSet<String> {
         val keys = HashSet<String>()
-        resolver.query(
+        query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null,
         )?.use { c ->
@@ -206,15 +206,21 @@ class CreateEngine(
         return keys
     }
 
-    private fun rawUri() = ContactsContract.RawContacts.CONTENT_URI
-        .buildUpon().appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true").build()
+    private val rawSyncUri by lazy {
+        ContactsContract.RawContacts.CONTENT_URI
+            .buildUpon().appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true").build()
+    }
+    private val dataSyncUri by lazy {
+        ContactsContract.Data.CONTENT_URI
+            .buildUpon().appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true").build()
+    }
 
-    private fun dataUri() = ContactsContract.Data.CONTENT_URI
-        .buildUpon().appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true").build()
+    private fun rawUri() = rawSyncUri
+    private fun dataUri() = dataSyncUri
 
-    /** Four ops per contact: raw row, exact name, phone, unique ownership note. */
+    /** Three ops per contact: raw row, exact name, and phone. SOURCE_ID owns the marker. */
     private fun buildOps(contacts: List<EnginePrimitives.Contact>): Pair<ArrayList<ContentProviderOperation>, IntArray> {
-        val ops = ArrayList<ContentProviderOperation>(contacts.size * 4)
+        val ops = ArrayList<ContentProviderOperation>(contacts.size * 3)
         val rawPositions = IntArray(contacts.size)
         val raw = rawUri()
         val data = dataUri()
@@ -248,77 +254,18 @@ class CreateEngine(
                     .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
                     .build(),
             )
-            ops.add(
-                ContentProviderOperation.newInsert(data)
-                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                    .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
-                    .withValue(ContactsContract.CommonDataKinds.Note.NOTE, contact.operationId)
-                    .build(),
-            )
         }
         return ops to rawPositions
     }
 
     private fun makeBatch(engineId: Int, contacts: List<EnginePrimitives.Contact>): WriteBatch {
         val (ops, positions) = buildOps(contacts)
-        return WriteBatch(engineId, contacts, ops, positions, CompletableFuture())
-    }
-
-    // ------------------------------------------------------------ writer slots + adaptation
-    private fun acquireSlot(): Boolean {
-        slotLock.withLock {
-            while (runningWriters >= activeWriters && !cancelRequested.get()) {
-                slotCond.await(100, TimeUnit.MILLISECONDS)
-            }
-            if (cancelRequested.get()) return false
-            runningWriters++
-            return true
-        }
-    }
-
-    private fun releaseSlot() {
-        slotLock.withLock {
-            runningWriters--
-            slotCond.signalAll()
-        }
-    }
-
-    private fun onBatchSuccess(latencyMs: Double, batchSize: Int) {
-        statsLock.withLock {
-            val perContact = if (batchSize > 0) latencyMs / batchSize else latencyMs
-            latenciesPerContact.addLast(perContact)
-            if (latenciesPerContact.size > 60) latenciesPerContact.removeFirst()
-            completions++
-            successStreak++
-            if (!adaptive.get()) return@withLock
-            if (successStreak >= 15) {
-                successStreak = 0
-                if (currentBatchSize.get() < maxBatchSize) {
-                    currentBatchSize.set(minOf(maxBatchSize, currentBatchSize.get() + 10))
-                }
-            }
-            if (completions % 20 == 0 && latenciesPerContact.size >= 10) {
-                val avg = latenciesPerContact.average()
-                val old = activeWriters
-                if (avg > 7.0 && activeWriters > 1) activeWriters--
-                else if (avg < 1.8 && activeWriters < MAX_WRITERS) activeWriters++
-                if (old != activeWriters) slotLock.withLock { slotCond.signalAll() }
-            }
-        }
-    }
-
-    private fun onBatchFailure() {
-        statsLock.withLock {
-            successStreak = 0
-            if (!adaptive.get()) return@withLock
-            val cur = currentBatchSize.get()
-            if (cur > MIN_BATCH_SIZE) currentBatchSize.set(maxOf(MIN_BATCH_SIZE, cur / 2))
-        }
+        return WriteBatch(engineId, contacts, ops, positions)
     }
 
     // ------------------------------------------------------------ Provider verification
     private fun queryRawContact(rawId: Long): Boolean {
-        resolver.query(
+        query(
             ContactsContract.RawContacts.CONTENT_URI,
             arrayOf(ContactsContract.RawContacts._ID),
             "${ContactsContract.RawContacts._ID}=? AND ${ContactsContract.RawContacts.DELETED}=0",
@@ -330,7 +277,7 @@ class CreateEngine(
     private fun readRows(rawId: Long): ContactRows {
         var name: String? = null
         var phone: String? = null
-        resolver.query(
+        query(
             ContactsContract.Data.CONTENT_URI,
             arrayOf(
                 ContactsContract.Data.MIMETYPE,
@@ -392,7 +339,7 @@ class CreateEngine(
 
     private fun findOwnedRawId(contact: EnginePrimitives.Contact): Long? {
         try {
-            resolver.query(
+            query(
                 ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
                 "${ContactsContract.RawContacts.SOURCE_ID}=? AND ${ContactsContract.RawContacts.DELETED}=0",
                 arrayOf(contact.operationId), null,
@@ -400,7 +347,7 @@ class CreateEngine(
         } catch (_: Exception) {
         }
         try {
-            resolver.query(
+            query(
                 ContactsContract.Data.CONTENT_URI, arrayOf(ContactsContract.Data.RAW_CONTACT_ID),
                 "${ContactsContract.Data.MIMETYPE}=? AND ${ContactsContract.CommonDataKinds.Note.NOTE}=?",
                 arrayOf(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE, contact.operationId), null,
@@ -414,7 +361,7 @@ class CreateEngine(
         val out = ArrayList<Long>()
         val wanted = EnginePrimitives.phoneKey(contact.phone)
         try {
-            resolver.query(
+            query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 arrayOf(ContactsContract.CommonDataKinds.Phone.RAW_CONTACT_ID, ContactsContract.CommonDataKinds.Phone.NUMBER),
                 null, null, null,
@@ -458,7 +405,7 @@ class CreateEngine(
                 )
             }
             if (ops.isEmpty()) null else {
-                resolver.applyBatch(ContactsContract.AUTHORITY, ops)
+                applyBatch(ops)
                 verifyContact(contact, rawId)
             }
         } catch (_: Exception) {
@@ -494,14 +441,14 @@ class CreateEngine(
         val ids = rawIds.filterNotNull().distinct()
         if (ids.isNotEmpty()) {
             ids.chunked(200).forEach { chunk ->
-                resolver.query(
+                query(
                     ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
                     "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")}) AND ${ContactsContract.RawContacts.DELETED}=0",
                     null, null,
                 )?.use { c -> while (c.moveToNext()) alive.add(c.getLong(0)) }
             }
             ids.chunked(200).forEach { chunk ->
-                resolver.query(
+                query(
                     ContactsContract.Data.CONTENT_URI,
                     arrayOf(
                         ContactsContract.Data.RAW_CONTACT_ID,
@@ -560,24 +507,21 @@ class CreateEngine(
     }
 
     private fun insertAndGetRawIds(batch: WriteBatch): List<Long?> {
-        val results = resolver.applyBatch(ContactsContract.AUTHORITY, batch.ops)
+        val results = applyBatch(batch.ops)
         return batch.contacts.mapIndexed { k, _ ->
             val pos = batch.rawPositions[k]
             if (pos < results.size) results[pos]?.uri?.lastPathSegment?.toLongOrNull() else null
         }
     }
 
-    /** Executes one batch; insert failures are split/reconciled, verification failures never re-insert. */
-    private fun execute(batch: WriteBatch, p: RunParams, depth: Int): BatchResult {
+    /** Executes one fixed batch; failures are reconciled without blind re-insert. */
+    private fun execute(batch: WriteBatch): BatchResult {
         if (cancelRequested.get()) return BatchResult(emptyList(), emptyList(), cancelled = true)
-        val insertStarted = System.nanoTime()
         val rawIds = try {
             insertAndGetRawIds(batch)
         } catch (e: Exception) {
-            onBatchFailure()
-            return handleInsertFailure(batch, p, depth, e)
+            return handleInsertFailure(batch, e)
         }
-        onBatchSuccess((System.nanoTime() - insertStarted) / 1e6, batch.contacts.size)
         val verifyStarted = System.nanoTime()
         val items = try {
             verifyBatch(batch.contacts, rawIds)
@@ -595,24 +539,10 @@ class CreateEngine(
         return BatchResult(items, createdIds, verifyNanos = verifyNanos)
     }
 
-    private fun handleInsertFailure(
-        batch: WriteBatch,
-        p: RunParams,
-        depth: Int,
-        cause: Exception,
-    ): BatchResult {
-        if (batch.contacts.size > 1 && depth < 8) {
-            val mid = batch.contacts.size / 2
-            val left = execute(makeBatch(batch.engineId, batch.contacts.subList(0, mid)), p, depth + 1)
-            val right = execute(makeBatch(batch.engineId, batch.contacts.subList(mid, batch.contacts.size)), p, depth + 1)
-            return BatchResult(
-                left.items + right.items,
-                left.rawIds + right.rawIds,
-                left.error ?: right.error ?: cause.message,
-                cancelled = left.cancelled || right.cancelled,
-                verifyNanos = left.verifyNanos + right.verifyNanos,
-            )
-        }
+    private fun handleInsertFailure(batch: WriteBatch, cause: Exception): BatchResult {
+        // A failed 50-contact transaction is reconciled without creating
+        // smaller adaptive batches. Only an individual retry is allowed as
+        // error recovery, after checking that no owned row already exists.
         val items = ArrayList<EnginePrimitives.ResolvedContact>(batch.contacts.size)
         val ids = ArrayList<Long>()
         var verifyNanos = 0L
@@ -646,132 +576,6 @@ class CreateEngine(
         return BatchResult(items, ids, cause.message ?: cause.javaClass.simpleName, verifyNanos = verifyNanos)
     }
 
-    // ------------------------------------------------------------ writer + engine threads
-    private fun writerLoop(queue: LinkedBlockingQueue<WriteBatch>, p: RunParams) {
-        while (true) {
-            if (cancelRequested.get()) {
-                while (true) {
-                    val cancelled = queue.poll() ?: break
-                    cancelled.future.complete(BatchResult(emptyList(), emptyList(), cancelled = true))
-                }
-                return
-            }
-            val batch = queue.poll(200, TimeUnit.MILLISECONDS)
-            if (batch == null) {
-                if (enginesDone.get()) return
-                continue
-            }
-            if (!acquireSlot()) {
-                batch.future.complete(BatchResult(emptyList(), emptyList(), cancelled = true))
-                continue
-            }
-            try {
-                val result = try {
-                    execute(batch, p, 0)
-                } catch (e: Exception) {
-                    BatchResult(
-                        batch.contacts.map { EnginePrimitives.ResolvedContact(it, EnginePrimitives.Status.UNKNOWN, error = e.message) },
-                        emptyList(), e.message,
-                    )
-                }
-                batch.future.complete(result)
-                if (result.rawIds.isNotEmpty()) synchronized(idsLock) { pendingIds.addAll(result.rawIds) }
-            } finally {
-                releaseSlot()
-            }
-        }
-    }
-
-    private fun waitIfPaused(state: EngineState): Boolean {
-        while (paused.get() && !cancelRequested.get()) {
-            state.status = Status.PAUSED
-            pauseLock.withLock { pauseCond.await(200, TimeUnit.MILLISECONDS) }
-        }
-        if (!cancelRequested.get()) state.status = Status.RUNNING
-        return !cancelRequested.get()
-    }
-
-    private fun engineLoop(
-        state: EngineState,
-        p: RunParams,
-        queue: LinkedBlockingQueue<WriteBatch>,
-        readyLatch: CountDownLatch,
-        startLatch: CountDownLatch,
-    ) {
-        state.status = Status.READY
-        readyLatch.countDown()
-        try {
-            startLatch.await()
-        } catch (_: InterruptedException) {
-            state.status = Status.STOPPED
-            return
-        }
-        state.status = Status.RUNNING
-        state.startNanos = System.nanoTime()
-        try {
-            var cursor = state.start
-            while (cursor < state.end) {
-                if (cancelRequested.get()) break
-                if (!waitIfPaused(state)) break
-                val batchEnd = minOf(cursor + currentBatchSize.get(), state.end)
-                val toAttempt = ArrayList<EnginePrimitives.Contact>()
-                val oldStatuses = HashMap<Int, EnginePrimitives.Status?>()
-                for (index in cursor until batchEnd) {
-                    val old = globalAccounting.statusOf(index)
-                    if (old == EnginePrimitives.Status.CREATED || old == EnginePrimitives.Status.SKIPPED) continue
-                    val contact = contactFor(p, state.id, index)
-                    oldStatuses[index] = old
-                    if (old == null && !p.allowDuplicates && seen.contains(EnginePrimitives.phoneKey(contact.phone))) {
-                        resolveOne(state, contact, null, EnginePrimitives.ResolvedContact(contact, EnginePrimitives.Status.SKIPPED), p)
-                        continue
-                    }
-                    toAttempt.add(contact)
-                }
-                if (toAttempt.isNotEmpty()) {
-                    val batch = makeBatch(state.id, toAttempt)
-                    var submitted = false
-                    while (!submitted && !cancelRequested.get()) {
-                        try {
-                            if (queue.offer(batch, 200, TimeUnit.MILLISECONDS)) submitted = true
-                        } catch (_: InterruptedException) {
-                            break
-                        }
-                    }
-                    if (!submitted) break
-                    val result = try {
-                        batch.future.get()
-                    } catch (e: Exception) {
-                        state.lastError = e.message ?: e.javaClass.simpleName
-                        break
-                    }
-                    if (result.cancelled) break
-                    val byIndex = result.items.associateBy { it.contact.index }
-                    for (contact in toAttempt) {
-                        val item = byIndex[contact.index] ?: EnginePrimitives.ResolvedContact(
-                            contact, EnginePrimitives.Status.UNKNOWN,
-                            error = "Missing per-contact Provider result",
-                        )
-                        resolveOne(state, contact, oldStatuses[contact.index], item, p)
-                    }
-                }
-                cursor = batchEnd
-                flushIds()
-                maybePersist(p)
-                emitSnapshot(force = false)
-            }
-        } catch (e: Exception) {
-            state.lastError = e.message ?: e.javaClass.simpleName
-            state.status = Status.ERROR
-            errors.add(state.lastError)
-        }
-        state.endNanos = System.nanoTime()
-        if (state.status != Status.ERROR) {
-            state.status = if (cancelRequested.get()) Status.STOPPED else Status.DONE
-        }
-        flushIds()
-        emitSnapshot(force = true)
-    }
-
     /** The sole place where global and per-engine counters advance, one contact at a time. */
     private fun resolveOne(
         state: EngineState,
@@ -788,7 +592,6 @@ class CreateEngine(
             when (item.status) {
                 EnginePrimitives.Status.CREATED -> {
                     seen.add(EnginePrimitives.phoneKey(contact.phone))
-                    item.rawId?.let { synchronized(idsLock) { pendingIds.add(it) } }
                     globalRate.addCreated(now)
                     state.rateMeter.addCreated(now)
                 }
@@ -822,13 +625,12 @@ class CreateEngine(
     }
 
     private fun flushIds() {
-        synchronized(idsLock) {
-            if (pendingIds.isEmpty()) return
-            try {
-                idsFile.appendText(pendingIds.joinToString("\n", postfix = "\n"))
-            } catch (_: Exception) {
-            }
-            pendingIds.clear()
+        // The ledger is authoritative; write the ID file once at the end rather
+        // than taking a lock and appending for every confirmed contact.
+        val ids = createdRawIds()
+        try {
+            if (ids.isEmpty()) idsFile.delete() else idsFile.writeText(ids.joinToString("\n", postfix = "\n"))
+        } catch (_: Exception) {
         }
     }
 
@@ -836,7 +638,7 @@ class CreateEngine(
         if (ids.isEmpty()) return 0
         var alive = 0
         ids.distinct().chunked(500).forEach { chunk ->
-            resolver.query(
+            query(
                 ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
                 "${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")}) AND ${ContactsContract.RawContacts.DELETED}=0",
                 null, null,
@@ -887,6 +689,8 @@ class CreateEngine(
             "nativeMs" to nativeNanos.get() / 1e6,
             "verificationMs" to verificationNanos.get() / 1e6,
             "batchPrepareMs" to batchPrepareNanos.get() / 1e6,
+            "providerTransactions" to providerTransactions.get(),
+            "providerQueries" to providerQueries.get(),
             "engines" to states.map { engineSnapshot(it, now) },
         )
     }
@@ -1058,18 +862,22 @@ class CreateEngine(
         states: List<EngineState>,
         p: RunParams,
     ) {
-        val byIndex = result.items.associateBy { it.contact.index }
-        for (contact in contacts) {
-            val state = stateForIndex(contact.index, states)
-            val old = globalAccounting.statusOf(contact.index)
-            val item = byIndex[contact.index] ?: EnginePrimitives.ResolvedContact(
-                contact,
-                EnginePrimitives.Status.UNKNOWN,
-                error = result.error
-                    ?: if (result.cancelled) "Cancelled before Provider result"
-                    else "Missing per-contact Provider result",
-            )
-            resolveOne(state, contact, old, item, p)
+        // One lock per verified batch, while each contact still resolves its
+        // own counter exactly once. Java monitors are reentrant in resolveOne.
+        synchronized(recordLock) {
+            val byIndex = result.items.associateBy { it.contact.index }
+            for (contact in contacts) {
+                val state = stateForIndex(contact.index, states)
+                val old = globalAccounting.statusOf(contact.index)
+                val item = byIndex[contact.index] ?: EnginePrimitives.ResolvedContact(
+                    contact,
+                    EnginePrimitives.Status.UNKNOWN,
+                    error = result.error
+                        ?: if (result.cancelled) "Cancelled before Provider result"
+                        else "Missing per-contact Provider result",
+                )
+                resolveOne(state, contact, old, item, p)
+            }
         }
     }
 
@@ -1080,18 +888,20 @@ class CreateEngine(
         p: RunParams,
         error: String,
     ) {
-        for (contact in contacts) {
-            if (globalAccounting.statusOf(contact.index) != null) continue
-            val state = stateForIndex(contact.index, states)
-            resolveOne(
-                state,
-                contact,
-                null,
-                EnginePrimitives.ResolvedContact(
-                    contact, EnginePrimitives.Status.UNKNOWN, error = error,
-                ),
-                p,
-            )
+        synchronized(recordLock) {
+            for (contact in contacts) {
+                if (globalAccounting.statusOf(contact.index) != null) continue
+                val state = stateForIndex(contact.index, states)
+                resolveOne(
+                    state,
+                    contact,
+                    null,
+                    EnginePrimitives.ResolvedContact(
+                        contact, EnginePrimitives.Status.UNKNOWN, error = error,
+                    ),
+                    p,
+                )
+            }
         }
     }
 
@@ -1138,30 +948,22 @@ class CreateEngine(
 
                 cancelRequested.set(false)
                 paused.set(false)
-                enginesDone.set(false)
                 globalAccounting.reset()
                 globalRate.reset()
                 seen.clear()
                 errors.clear()
                 ledger.clear()
-                synchronized(idsLock) { pendingIds.clear() }
-                statsLock.withLock {
-                    latenciesPerContact.clear()
-                    completions = 0
-                    successStreak = 0
-                }
                 completedBatches.set(0)
                 totalBatches.set(0)
                 nativeNanos.set(0L)
                 verificationNanos.set(0L)
                 batchPrepareNanos.set(0L)
+                providerTransactions.set(0)
+                providerQueries.set(0)
                 lastEmitNanos = 0L
                 lastPersistNanos = 0L
                 commonStartNanos = 0L
                 activeWriters = actualWriters
-                runningWriters = 0
-                adaptive.set(false)
-                maxBatchSize = actualBatchSize
                 currentBatchSize.set(actualBatchSize)
 
                 val t0 = System.nanoTime()
@@ -1302,7 +1104,7 @@ class CreateEngine(
                                         awaitBatchGate()
                                         val nativeStarted = System.nanoTime()
                                         val result = try {
-                                            execute(batch, p, 0)
+                                            execute(batch)
                                         } catch (e: Exception) {
                                             val message = e.message ?: e.javaClass.simpleName
                                             errors.add(message)
@@ -1352,7 +1154,6 @@ class CreateEngine(
                 } finally {
                     writerPool.shutdown()
                     if (!writerPool.awaitTermination(60, TimeUnit.SECONDS)) writerPool.shutdownNow()
-                    enginesDone.set(true)
                 }
                 producerFailure?.let { throw it }
 
@@ -1411,6 +1212,9 @@ class CreateEngine(
                     "nativeMs" to nativeNanos.get() / 1e6,
                     "verificationMs" to verificationNanos.get() / 1e6,
                     "batchPrepareMs" to batchPrepareNanos.get() / 1e6,
+                    "providerTransactions" to providerTransactions.get(),
+                    "providerQueries" to providerQueries.get(),
+                    "methodChannelCalls" to 1,
                     "completedBatches" to completedBatches.get(),
                     "totalBatches" to totalBatches.get(),
                     "resumed" to useResume,
@@ -1439,7 +1243,7 @@ class CreateEngine(
                 ops.add(ContentProviderOperation.newDelete(uri)
                     .withSelection("${ContactsContract.RawContacts._ID} IN (${chunk.joinToString(",")})", null)
                     .build())
-                resolver.applyBatch(ContactsContract.AUTHORITY, ops)
+                applyBatch(ops)
             } catch (_: Exception) {
             }
         }
@@ -1454,7 +1258,7 @@ class CreateEngine(
         val out = LinkedHashSet<Long>()
         val marker = "$MARKER_PREFIX$batchId"
         try {
-            resolver.query(
+            query(
                 ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
                 "${ContactsContract.RawContacts.SOURCE_ID} LIKE ? AND ${ContactsContract.RawContacts.DELETED}=0",
                 arrayOf("$marker%"), null,
@@ -1462,7 +1266,7 @@ class CreateEngine(
         } catch (_: Exception) {
         }
         try {
-            resolver.query(
+            query(
                 ContactsContract.Data.CONTENT_URI, arrayOf(ContactsContract.Data.RAW_CONTACT_ID),
                 "${ContactsContract.Data.MIMETYPE}=? AND ${ContactsContract.CommonDataKinds.Note.NOTE} LIKE ?",
                 arrayOf(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE, "$marker%"), null,
@@ -1495,10 +1299,14 @@ class CreateEngine(
 
         val rows = ArrayList<Map<String, Any?>>()
         val sb = StringBuilder()
-        sb.append("xArt Contacts 20-engine benchmark\n")
+        sb.append("xArt Contacts fixed-batch benchmark\n")
+        sb.append("architecture=bounded-producer-fixed-writers\n")
+        sb.append("device=").append(android.os.Build.MODEL).append('\n')
+        sb.append("android=").append(android.os.Build.VERSION.RELEASE).append('\n')
         sb.append("time=").append(System.currentTimeMillis()).append('\n')
         sb.append("startPhone=").append(startPhone).append('\n')
         sb.append("logicalEngines=").append(DEFAULT_ENGINES).append('\n')
+        sb.append("defaultBatchSize=").append(DEFAULT_BATCH_SIZE).append('\n')
         for ((sizeIndex, n) in sizes.withIndex()) {
             for ((configIndex, config) in configs.withIndex()) {
                 if (cancelRequested.get()) break
@@ -1536,6 +1344,9 @@ class CreateEngine(
                     "completedBatches" to r["completedBatches"],
                     "totalBatches" to r["totalBatches"],
                     "errorCount" to r["errorCount"],
+                    "providerTransactions" to r["providerTransactions"],
+                    "providerQueries" to r["providerQueries"],
+                    "methodChannelCalls" to r["methodChannelCalls"],
                     "rate" to r["rate"],
                     "averageRate" to r["averageRate"],
                     "instantRate" to r["instantRate"],
@@ -1551,6 +1362,7 @@ class CreateEngine(
                         "partitionMs=${r["partitionMs"]} prepMs=${r["prepMs"]} gateMs=${r["gateMs"]} " +
                         "nativeMs=${r["nativeMs"]} verificationMs=${r["verificationMs"]} batchPrepareMs=${r["batchPrepareMs"]} " +
                         "batches=${r["completedBatches"]}/${r["totalBatches"]} errorCount=${r["errorCount"]} " +
+                        "providerTransactions=${r["providerTransactions"]} providerQueries=${r["providerQueries"]} methodChannelCalls=${r["methodChannelCalls"]} " +
                         "totalMs=${r["totalMs"]} rate=${r["rate"]} deleted=$deleted remaining=$remaining error=${r["error"]}\n"
                 )
                 val engineRows = r["engines"] as? List<*> ?: emptyList<Any>()

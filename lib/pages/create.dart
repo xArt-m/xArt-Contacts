@@ -151,7 +151,7 @@ class _CreatePageState extends State<CreatePage> {
     if (mounted) setState(() => savedRun = null);
   }
 
-  Future<void> _benchmark({bool matrix = false}) async {
+  Future<void> _benchmark({bool matrix = false, bool batchMatrix = false}) async {
     final e = _validate();
     setState(() => error = e);
     if (e != null) return;
@@ -164,23 +164,33 @@ class _CreatePageState extends State<CreatePage> {
     });
     try {
       if (!await Bridge.permissions()) throw 'perm';
-      final r = matrix
+      final r = batchMatrix
           ? await Bridge.benchmark(
               phone: p,
               name: nm,
-              sizes: const [500, 1000],
-              writers: writers,
-              batchSize: batchSize,
-              writerCounts: const [1, 2, 4, 8],
+              sizes: const [10000],
+              writers: 1,
+              batchSize: kDefaultBatchSize,
+              writerCounts: const [1],
               batchSizes: const [10, 25, 50, 100, 200],
             )
-          : await Bridge.benchmark(
-              phone: p,
-              name: nm,
-              sizes: const [500, 1000, 5000, 10000],
-              writers: writers,
-              batchSize: batchSize,
-            );
+          : matrix
+              ? await Bridge.benchmark(
+                  phone: p,
+                  name: nm,
+                  sizes: const [500, 1000],
+                  writers: writers,
+                  batchSize: batchSize,
+                  writerCounts: const [1, 2, 4, 8],
+                  batchSizes: const [10, 25, 50, 100, 200],
+                )
+              : await Bridge.benchmark(
+                  phone: p,
+                  name: nm,
+                  sizes: const [500, 1000, 5000, 10000],
+                  writers: writers,
+                  batchSize: batchSize,
+                );
       if (mounted) {
         setState(() {
           benchRows = r.rows;
@@ -225,14 +235,9 @@ class _CreatePageState extends State<CreatePage> {
                 const SizedBox(height: 6),
                 Text('count_hint'.trf([kMaxPerRun]), style: const TextStyle(color: C.text2, fontSize: 11.5)),
                 const SizedBox(height: 14),
-                Text('writers'.tr, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                Text('${'writers'.tr}: 1', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                 const SizedBox(height: 4),
                 Text('writers_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 11.5)),
-                const SizedBox(height: 8),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  ChipX(label: 'auto'.tr, selected: writers == 0, onTap: busy ? null : () => setState(() => writers = 0)),
-                  for (final w in const [1, 2, 4, 8]) ChipX(label: '$w', selected: writers == w, onTap: busy ? null : () => setState(() => writers = w)),
-                ]),
                 const SizedBox(height: 12),
                 Text('${'batch_size'.tr}: $kDefaultBatchSize', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                 const SizedBox(height: 4),
@@ -321,6 +326,8 @@ class _CreatePageState extends State<CreatePage> {
                     GlassButton(label: 'benchmark_run'.tr, icon: Icons.speed_rounded, color: C.purple, onPressed: busy ? null : () => _benchmark()),
                     const SizedBox(height: 8),
                     GlassButton(label: 'benchmark_matrix'.tr, icon: Icons.account_tree_rounded, color: C.blue, onPressed: busy ? null : () => _benchmark(matrix: true)),
+                    const SizedBox(height: 8),
+                    GlassButton(label: 'benchmark_batch_matrix'.tr, icon: Icons.speed_rounded, color: C.cyan, onPressed: busy ? null : () => _benchmark(batchMatrix: true)),
                   ]),
                 if (benchRows.isNotEmpty) ...[
                   const SizedBox(height: 12),
@@ -333,6 +340,7 @@ class _CreatePageState extends State<CreatePage> {
                           'n=${r['count']}  w=${r['writersRequested'] ?? r['writers']}  b=${r['batchSizeRequested'] ?? r['batchSize']}  '
                           'created=${r['created']}  verified=${r['verified']}  failed=${r['failed']}  unknown=${r['unknown']}  '
                           'batches=${r['completedBatches'] ?? 0}/${r['totalBatches'] ?? 0}  errors=${r['errorCount'] ?? 0}  '
+                          'tx=${r['providerTransactions'] ?? 0}  queries=${r['providerQueries'] ?? 0}  channel=${r['methodChannelCalls'] ?? 1}  '
                           'prep=${fmtMs((r['prepMs'] as num?)?.toDouble() ?? 0)}  native=${fmtMs((r['nativeMs'] as num?)?.toDouble() ?? 0)}  '
                           'verify=${fmtMs((r['verificationMs'] as num?)?.toDouble() ?? 0)}  '
                           'time=${fmtMs((r['totalMs'] as num?)?.toDouble() ?? 0)}  rate=${((r['rate'] as num?)?.toDouble() ?? 0).toStringAsFixed(0)}/s  '

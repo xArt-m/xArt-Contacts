@@ -62,9 +62,9 @@ class MainActivity : FlutterActivity() {
                     // Acceptance contract: exactly 20 logical engines on every run.
                     val engines = CreateEngine.DEFAULT_ENGINES
                     val detailedEvents = call.argument<Boolean>("detailedEvents") ?: false
-                    val writers = call.argument<Int>("writers") ?: CreateEngine.AUTO_WRITERS
-                    // The interactive create path is deliberately fixed at 50.
-                    // Benchmark-only sizes are passed directly to engine.run.
+                    // Interactive creation uses one Provider writer and fixed
+                    // batches. Benchmark-only writer/size matrices call run directly.
+                    val writers = 1
                     val batchSize = CreateEngine.DEFAULT_BATCH_SIZE
                     val resume = call.argument<Boolean>("resume") ?: false
                     if (!phone.matches(Regex("\\d{7,15}")) || name.length > 60 || count !in 1..maxContactsPerRequest) {
