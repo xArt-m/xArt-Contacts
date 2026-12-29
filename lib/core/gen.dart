@@ -17,12 +17,13 @@ const int kDefaultCount = 10000;
 /// Number of independent logical engines the coordinator splits work across.
 const int kEngineCount = 20;
 
-/// Default physical writer threads draining the shared write queue.
-/// The native engine adapts the *active* writer count around this value.
-const int kDefaultWriters = 4;
+/// Safe default physical writer count. Benchmark runs may explicitly compare
+/// other fixed writer counts; normal creation uses one Native writer.
+const int kDefaultWriters = 1;
 
-/// Default contacts per single `applyBatch` transaction.
-const int kDefaultBatchSize = 100;
+/// Fixed contacts per work unit in the normal creation path. The native engine
+/// performs one `applyBatch` transaction per full unit (50 contacts).
+const int kDefaultBatchSize = 50;
 
 final RegExp _phoneRe = RegExp(r'^\d{7,15}$');
 

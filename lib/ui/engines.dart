@@ -65,6 +65,8 @@ class EngineDashboard extends StatelessWidget {
           _MiniStat(label: 'created'.tr, value: '${o.created}', color: C.ok),
           _MiniStat(label: 'remaining'.tr, value: '${o.remaining}', color: C.text2),
           _MiniStat(label: 'failed'.tr, value: '${o.failed}', color: o.failed > 0 ? C.err : C.text2),
+          if (o.unknown > 0)
+            _MiniStat(label: 'unknown'.tr, value: '${o.unknown}', color: C.warn),
           _MiniStat(label: 'live_rate'.tr, value: '${o.rate.toStringAsFixed(0)}/s', color: C.cyan),
           _MiniStat(label: 'avg_rate'.tr, value: '${o.avgRate.toStringAsFixed(0)}/s', color: C.blue),
           _MiniStat(label: 'elapsed'.tr, value: fmtMs(elapsed), color: C.text),
@@ -72,6 +74,7 @@ class EngineDashboard extends StatelessWidget {
           if (o.verified >= 0) _MiniStat(label: 'verified'.tr, value: '${o.verified}', color: C.ok),
           if (o.writers > 0) _MiniStat(label: 'writers'.tr, value: '${o.writers}', color: C.purple),
           if (o.batchSize > 0) _MiniStat(label: 'batch_size'.tr, value: '${o.batchSize}', color: C.purple),
+          _MiniStat(label: 'batches'.tr, value: '${o.completedBatches}/${o.totalBatches}', color: C.blue),
         ]),
         if (!o.running && o.totalMs > 0) ...[
           const SizedBox(height: 10),
@@ -146,10 +149,15 @@ class _EngineRow extends StatelessWidget {
             Directionality(
               textDirection: TextDirection.ltr,
               child: Text(
-                '${e.start + 1}–${e.end}  •  ${e.created}/${e.size}  •  ${e.rate.toStringAsFixed(0)}/s',
+                '${e.start + 1}–${e.end}  •  ${e.created}/${e.size}  •  ${e.rate.toStringAsFixed(0)}/s'
+                '${e.failed + e.unknown > 0 ? '  •  ✕${e.failed + e.unknown}' : ''}',
                 style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
               ),
             ),
+            if (e.error.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text(e.error, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, color: C.err)),
+            ],
             const SizedBox(height: 4),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),

@@ -27,6 +27,11 @@ void main() {
     expect(nameAt('', 0), 'xArt Contact 1');
   });
 
+  test('normal creation uses fixed batch 50 and one default writer', () {
+    expect(kDefaultBatchSize, 50);
+    expect(kDefaultWriters, 1);
+  });
+
   group('20-engine partition', () {
     test('10000 contacts split into 20 x 500, exact and contiguous', () {
       final ranges = partitionWork(10000);
@@ -60,7 +65,7 @@ void main() {
         final lastPhone = phoneAt(start, r.end - 1)!;
         expect(firstPhone, phoneAt(start, r.start));
         expect(lastPhone, phoneAt(start, r.end - 1));
-        expect(nameAt(base, r.start), '${r.start == 0 ? base : '$base ${r.start + 1}'}');
+        expect(nameAt(base, r.start), r.start == 0 ? base : '$base ${r.start + 1}');
         expect(nameAt(base, r.end - 1), '$base ${r.end}');
         // No phone may appear in two engines.
         for (var i = r.start; i < r.end; i++) {

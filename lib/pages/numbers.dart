@@ -4,7 +4,6 @@ import '../core/bridge.dart';
 import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
-import '../ui/widgets.dart';
 
 /// Every number this app created that is still on the device (searchable, copyable).
 class NumbersPage extends StatefulWidget {

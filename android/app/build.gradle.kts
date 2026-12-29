@@ -25,7 +25,8 @@ android {
 
     namespace = "com.xart.contacts"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // shared_preferences_android requires this NDK; newer NDKs are backward compatible.
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.xart.contacts"
@@ -53,4 +54,15 @@ android {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.withType<org.gradle.api.tasks.testing.Test> {
+    testLogging {
+        events("passed", "failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }

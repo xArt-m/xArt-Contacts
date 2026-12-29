@@ -36,6 +36,7 @@ class Bridge {
     int writers = 0,
     int batchSize = kDefaultBatchSize,
     bool resume = false,
+    bool detailedEvents = false,
   }) async {
     final r = await _ch.invokeMapMethod<String, dynamic>('createContacts', {
       'startPhone': phone,
@@ -47,6 +48,7 @@ class Bridge {
       'writers': writers,
       'batchSize': batchSize,
       'resume': resume,
+      'detailedEvents': detailedEvents,
     });
     return OpResult(r ?? <String, dynamic>{});
   }
@@ -71,6 +73,8 @@ class Bridge {
     bool allowDuplicates = false,
     int writers = 0,
     int batchSize = kDefaultBatchSize,
+    List<int> writerCounts = const [],
+    List<int> batchSizes = const [],
   }) async {
     final r = await _ch.invokeMapMethod<String, dynamic>('benchmark', {
       'startPhone': phone,
@@ -79,6 +83,8 @@ class Bridge {
       'allowDuplicates': allowDuplicates,
       'writers': writers,
       'batchSize': batchSize,
+      'writerCounts': writerCounts,
+      'batchSizes': batchSizes,
     });
     final raw = (r?['rows'] as List?) ?? const [];
     final rows = <Map<String, dynamic>>[];

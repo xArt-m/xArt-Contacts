@@ -11,8 +11,9 @@ enum OpPhase { idle, running, done, stopped, error }
 
 /// One logical engine's live snapshot (mirrors the Kotlin `EngineState`).
 class EngineUi {
-  final int id, start, end, created, skipped, failed, processed;
+  final int id, start, end, created, skipped, failed, unknown, processed;
   final String status;
+  final String error;
   final double rate;
   const EngineUi({
     required this.id,
@@ -21,8 +22,10 @@ class EngineUi {
     required this.created,
     required this.skipped,
     required this.failed,
+    required this.unknown,
     required this.processed,
     required this.status,
+    this.error = '',
     required this.rate,
   });
 
@@ -37,8 +40,10 @@ class EngineUi {
         created: (m['created'] as num?)?.toInt() ?? 0,
         skipped: (m['skipped'] as num?)?.toInt() ?? 0,
         failed: (m['failed'] as num?)?.toInt() ?? 0,
+        unknown: (m['unknown'] as num?)?.toInt() ?? 0,
         processed: (m['processed'] as num?)?.toInt() ?? 0,
         status: '${m['status'] ?? 'IDLE'}',
+        error: '${m['error'] ?? ''}',
         rate: (m['rate'] as num?)?.toDouble() ?? 0,
       );
 }
@@ -58,7 +63,8 @@ List<EngineUi> parseEngines(dynamic raw) {
 class OpState {
   final OpKind kind;
   final OpPhase phase;
-  final int total, processed, created, skipped, failed, deleted, verified, writers, batchSize;
+  final int total, processed, created, skipped, failed, unknown, deleted, verified, writers, batchSize;
+  final int completedBatches, totalBatches;
   final double rate, partitionMs, prepMs, gateMs, totalMs, elapsedMs;
   final bool paused;
   final List<EngineUi> engines;
@@ -71,10 +77,13 @@ class OpState {
     this.created = 0,
     this.skipped = 0,
     this.failed = 0,
+    this.unknown = 0,
     this.deleted = 0,
     this.verified = -1,
     this.writers = 0,
     this.batchSize = 0,
+    this.completedBatches = 0,
+    this.totalBatches = 0,
     this.rate = 0,
     this.partitionMs = 0,
     this.prepMs = 0,
@@ -101,10 +110,13 @@ class OpState {
     int? created,
     int? skipped,
     int? failed,
+    int? unknown,
     int? deleted,
     int? verified,
     int? writers,
     int? batchSize,
+    int? completedBatches,
+    int? totalBatches,
     double? rate,
     double? partitionMs,
     double? prepMs,
@@ -123,10 +135,13 @@ class OpState {
         created: created ?? this.created,
         skipped: skipped ?? this.skipped,
         failed: failed ?? this.failed,
+        unknown: unknown ?? this.unknown,
         deleted: deleted ?? this.deleted,
         verified: verified ?? this.verified,
         writers: writers ?? this.writers,
         batchSize: batchSize ?? this.batchSize,
+        completedBatches: completedBatches ?? this.completedBatches,
+        totalBatches: totalBatches ?? this.totalBatches,
         rate: rate ?? this.rate,
         partitionMs: partitionMs ?? this.partitionMs,
         prepMs: prepMs ?? this.prepMs,
@@ -182,13 +197,40 @@ class AppState extends ChangeNotifier {
         created: (d['created'] as num?)?.toInt(),
         skipped: (d['skipped'] as num?)?.toInt(),
         failed: (d['failed'] as num?)?.toInt(),
+        unknown: (d['unknown'] as num?)?.toInt(),
         processed: (d['processed'] as num?)?.toInt(),
         rate: (d['rate'] as num?)?.toDouble(),
         elapsedMs: (d['elapsedMs'] as num?)?.toDouble(),
         paused: d['paused'] == true,
         writers: (d['writers'] as num?)?.toInt(),
         batchSize: (d['batchSize'] as num?)?.toInt(),
+        completedBatches: (d['completedBatches'] as num?)?.toInt(),
+        totalBatches: (d['totalBatches'] as num?)?.toInt(),
         engines: parseEngines(d['engines']),
+      );
+    } else if (e == 'contactResult') {
+      // Optional detailed mode: every event carries the exact global counters
+      // after one Provider-confirmed contact resolution.
+      final engineId = (d['engineId'] as num?)?.toInt();
+      final rawEngine = d['engine'];
+      final engines = o.engines.toList();
+      if (engineId != null && rawEngine is Map) {
+        final updated = EngineUi.fromMap(Map<String, dynamic>.from(rawEngine));
+        final index = engines.indexWhere((x) => x.id == engineId);
+        if (index >= 0) {
+          engines[index] = updated;
+        } else {
+          engines.add(updated);
+        }
+        engines.sort((a, b) => a.id.compareTo(b.id));
+      }
+      op.value = o.copy(
+        created: (d['created'] as num?)?.toInt(),
+        skipped: (d['skipped'] as num?)?.toInt(),
+        failed: (d['failed'] as num?)?.toInt(),
+        unknown: (d['unknown'] as num?)?.toInt(),
+        processed: (d['processed'] as num?)?.toInt(),
+        engines: engines,
       );
     } else if (e == 'deleteProgress') {
       op.value = o.copy(deleted: (d['done'] as num?)?.toInt(), processed: (d['done'] as num?)?.toInt(), total: (d['total'] as num?)?.toInt(), rate: (d['rate'] as num?)?.toDouble());
@@ -267,11 +309,16 @@ class AppState extends ChangeNotifier {
     bool allowDuplicates = false,
     int engines = kEngineCount,
     int writers = 0,
-    int batchSize = kDefaultBatchSize,
     bool resume = false,
   }) async {
     if (op.value.running) return;
-    op.value = OpState(kind: OpKind.create, phase: OpPhase.running, total: count, batchSize: batchSize);
+    op.value = OpState(
+      kind: OpKind.create,
+      phase: OpPhase.running,
+      total: count,
+      batchSize: kDefaultBatchSize,
+      totalBatches: (count + kDefaultBatchSize - 1) ~/ kDefaultBatchSize,
+    );
     try {
       if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
       final r = await Bridge.create(
@@ -282,21 +329,24 @@ class AppState extends ChangeNotifier {
         allowDuplicates: allowDuplicates,
         engines: engines,
         writers: writers,
-        batchSize: batchSize,
+        batchSize: kDefaultBatchSize,
         resume: resume,
       );
-      // A run that created contacts is "done" even if a few items failed —
-      // the failed count is reported in the dashboard, not hidden as an error.
-      final hardError = r.error != null && r.i('created') == 0;
+      // Never turn a partial Provider failure into a false success. Stopped is
+      // kept distinct, while failed/unknown contacts remain visible as errors.
+      final hardError = r.error != null || r.i('failed') > 0 || r.i('unknown') > 0;
       op.value = op.value.copy(
-        phase: hardError ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done),
+        phase: r.stopped ? OpPhase.stopped : (hardError ? OpPhase.error : OpPhase.done),
         created: r.i('created'),
         skipped: r.i('skipped'),
         failed: r.i('failed'),
+        unknown: r.i('unknown'),
         processed: r.i('processed'),
         verified: r.i('verified'),
         writers: r.i('writers'),
         batchSize: r.i('batchSize'),
+        completedBatches: r.i('completedBatches'),
+        totalBatches: r.i('totalBatches'),
         rate: r.d('rate'),
         partitionMs: r.d('partitionMs'),
         prepMs: r.d('prepMs'),

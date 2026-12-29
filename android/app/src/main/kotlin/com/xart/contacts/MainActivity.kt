@@ -41,8 +41,8 @@ class MainActivity : FlutterActivity() {
     private val markerPrefix = "xArtContacts:"
     private val idsFile by lazy { File(filesDir, "created_raw_ids.txt") }
     private val engine by lazy {
-        CreateEngine(contentResolver, idsFile, File(filesDir, "run_state.txt")) { data ->
-            progress("creationProgress", data)
+        CreateEngine(contentResolver, idsFile, File(filesDir, "run_state.txt")) { event, data ->
+            progress(event, data)
         }
     }
 
@@ -59,10 +59,13 @@ class MainActivity : FlutterActivity() {
                     val count = call.argument<Int>("count") ?: 0
                     val batchId = call.argument<String>("batchId") ?: UUID.randomUUID().toString()
                     val allowDup = call.argument<Boolean>("allowDuplicates") ?: false
-                    val engines = (call.argument<Int>("engines") ?: CreateEngine.DEFAULT_ENGINES).coerceIn(1, 64)
+                    // Acceptance contract: exactly 20 logical engines on every run.
+                    val engines = CreateEngine.DEFAULT_ENGINES
+                    val detailedEvents = call.argument<Boolean>("detailedEvents") ?: false
                     val writers = call.argument<Int>("writers") ?: CreateEngine.AUTO_WRITERS
-                    val batchSize = (call.argument<Int>("batchSize") ?: CreateEngine.DEFAULT_BATCH_SIZE)
-                        .coerceIn(CreateEngine.MIN_BATCH_SIZE, CreateEngine.MAX_BATCH_SIZE)
+                    // The interactive create path is deliberately fixed at 50.
+                    // Benchmark-only sizes are passed directly to engine.run.
+                    val batchSize = CreateEngine.DEFAULT_BATCH_SIZE
                     val resume = call.argument<Boolean>("resume") ?: false
                     if (!phone.matches(Regex("\\d{7,15}")) || name.length > 60 || count !in 1..maxContactsPerRequest) {
                         result.error("invalid_args", "Invalid contact generation arguments", null); return@setMethodCallHandler
@@ -72,7 +75,7 @@ class MainActivity : FlutterActivity() {
                     if (first == null || max == null || first + count - 1 > max) {
                         result.error("invalid_args", "Generated phone number exceeds input length", null); return@setMethodCallHandler
                     }
-                    runJob(result) { engine.run(phone, name, count, batchId, allowDup, engines, writers, batchSize, resume) }
+                    runJob(result) { engine.run(phone, name, count, batchId, allowDup, engines, writers, batchSize, resume, detailedEvents) }
                 }
                 "pauseCreation" -> { engine.pause(); result.success(true) }
                 "resumeCreation" -> { engine.resume(); result.success(true) }
@@ -94,6 +97,14 @@ class MainActivity : FlutterActivity() {
                         .mapNotNull { (it as? Number)?.toInt() }
                         .filter { it in 1..maxContactsPerRequest }
                         .take(10)
+                    val writerCounts = (call.argument<List<*>>("writerCounts") ?: emptyList<Any>())
+                        .mapNotNull { (it as? Number)?.toInt() }
+                        .filter { it in 0..CreateEngine.MAX_WRITERS }
+                        .take(8)
+                    val batchSizes = (call.argument<List<*>>("batchSizes") ?: emptyList<Any>())
+                        .mapNotNull { (it as? Number)?.toInt() }
+                        .filter { it in CreateEngine.MIN_BATCH_SIZE..CreateEngine.MAX_BATCH_SIZE }
+                        .take(8)
                     if (!phone.matches(Regex("\\d{7,15}")) || name.length > 60 || sizes.isEmpty()) {
                         result.error("invalid_args", "Invalid benchmark arguments", null); return@setMethodCallHandler
                     }
@@ -103,7 +114,7 @@ class MainActivity : FlutterActivity() {
                     if (first == null || max == null || first + biggest - 1 > max) {
                         result.error("invalid_args", "Generated phone number exceeds input length", null); return@setMethodCallHandler
                     }
-                    runJob(result) { engine.benchmark(sizes, phone, name, allowDup, writers, batchSize) }
+                    runJob(result) { engine.benchmark(sizes, phone, name, allowDup, writers, batchSize, writerCounts, batchSizes) }
                 }
                 "previewCreate" -> {
                     if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
