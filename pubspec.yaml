@@ -1,7 +1,7 @@
 name: xart_contacts
 description: xArt Contacts - offline contact creator/remover with a Liquid Glass UI
 publish_to: 'none'
-version: 4.3.0+7
+version: 4.3.1+8
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

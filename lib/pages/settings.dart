@@ -5,8 +5,8 @@ import '../core/state.dart';
 import '../core/theme.dart';
 import '../ui/widgets.dart';
 
-const String kVersion = '4.3.0';
-const int kBuildNo = 7;
+const String kVersion = '4.3.1';
+const int kBuildNo = 8;
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});

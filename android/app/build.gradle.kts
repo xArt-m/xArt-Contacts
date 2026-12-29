@@ -31,8 +31,8 @@ android {
         applicationId = "com.xart.contacts"
         minSdk = 23
         targetSdk = 35
-        versionCode = 7
-        versionName = "4.3.0"
+        versionCode = 8
+        versionName = "4.3.1"
     }
 
     compileOptions {
@@ -49,6 +49,10 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }
 
 flutter {

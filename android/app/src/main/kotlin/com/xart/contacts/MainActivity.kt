@@ -72,6 +72,48 @@ private fun standalonePhoneKey(raw: String): Long? {
     return if (seenAny) value else null
 }
 
+/**
+ * Throughput-seeking batch sizer (pure Kotlin, unit-tested in BatchSizerTest).
+ *
+ * Regression history: v4.2/v4.3 targeted a *latency* per batch (~180-400ms).
+ * On providers where each transaction has a large fixed cost F, that shrinks
+ * the batch towards the minimum, so throughput = B/(F+B*w) collapses
+ * (measured on the reference device: ~40/s at B=200 down to ~4/s at B=10).
+ * This sizer instead *probes* several sizes, remembers the size with the best
+ * measured contacts/sec, exploits it, and occasionally re-probes a larger size.
+ * It never shrinks below the best measured size, so it cannot spiral down.
+ */
+class BatchSizer {
+    var current: Int = 200
+        private set
+    var bestSize: Int = 200
+        private set
+    private var bestRate = 0.0
+    private var batchNo = 0
+    private val probes = ArrayDeque(listOf(200, 100, 300, 200))
+
+    /** Record a finished batch and return the size for the next one. */
+    fun onBatchDone(attempted: Int, durationMs: Double): Int {
+        val used = current
+        // Batch 0 is ineligible (one-off marker-verification query inside it);
+        // partial/tail batches are ineligible (fixed cost would poison the rate).
+        if (batchNo > 0 && attempted >= used && durationMs > 0) {
+            val rate = attempted / (durationMs / 1000.0)
+            if (rate > bestRate) {
+                bestRate = rate
+                bestSize = used
+            }
+        }
+        batchNo++
+        current = when {
+            probes.isNotEmpty() -> probes.removeFirst()
+            batchNo % 40 == 0 -> (bestSize * 3 / 2).coerceIn(50, 300)
+            else -> bestSize
+        }.coerceIn(10, 300)
+        return current
+    }
+}
+
 class MainActivity : FlutterActivity() {
     private val channelName = "com.xart.contacts/native"
     private val executor = Executors.newSingleThreadExecutor()
@@ -571,8 +613,11 @@ class MainActivity : FlutterActivity() {
         var markerChecked = false
         val failedIndexes = ArrayList<Int>()
         val rate = RateTracker()
-        val rawSyncUri = syncUri(ContactsContract.RawContacts.CONTENT_URI)
-        val dataSyncUri = syncUri(ContactsContract.Data.CONTENT_URI)
+        // Plain insert URIs: the exact path that measured ~40/s on the reference
+        // device (v4.1). The syncadapter flag added in v4.2 was never measured
+        // there and is reverted for inserts; it remains in delete fallbacks.
+        val rawInsertUri = ContactsContract.RawContacts.CONTENT_URI
+        val dataInsertUri = ContactsContract.Data.CONTENT_URI
 
         fun snapshot(): Map<String, Any?> {
             val elapsed = (System.nanoTime() - startedNs) / 1_000_000.0
@@ -604,7 +649,7 @@ class MainActivity : FlutterActivity() {
                     val rawIndex = ops.size
                     rawIndexes[j] = rawIndex
                     ops.add(
-                        ContentProviderOperation.newInsert(rawSyncUri)
+                        ContentProviderOperation.newInsert(rawInsertUri)
                             .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
                             .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
                             .withValue(ContactsContract.RawContacts.AGGREGATION_MODE, ContactsContract.RawContacts.AGGREGATION_MODE_DISABLED)
@@ -614,7 +659,7 @@ class MainActivity : FlutterActivity() {
                     )
                     if (!skipNameRow) {
                         ops.add(
-                            ContentProviderOperation.newInsert(dataSyncUri)
+                            ContentProviderOperation.newInsert(dataInsertUri)
                                 .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
                                 .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
                                 .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, e.name)
@@ -622,7 +667,7 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                     ops.add(
-                        ContentProviderOperation.newInsert(dataSyncUri)
+                        ContentProviderOperation.newInsert(dataInsertUri)
                             .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
                             .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
                             .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, e.phone)
@@ -631,7 +676,7 @@ class MainActivity : FlutterActivity() {
                     )
                     if (useNote) {
                         ops.add(
-                            ContentProviderOperation.newInsert(dataSyncUri)
+                            ContentProviderOperation.newInsert(dataInsertUri)
                                 .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
                                 .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
                                 .withValue(ContactsContract.CommonDataKinds.Note.NOTE, marker)
@@ -705,8 +750,8 @@ class MainActivity : FlutterActivity() {
             }
 
             var cursor = 0
-            var batchSize = 50
-            var emaPerContactMs = 0.0
+            val sizer = BatchSizer()
+            var batchSize = sizer.current
             while (cursor < steps && !cancelRequested.get()) {
                 waitIfPaused()
                 if (cancelRequested.get()) break
@@ -730,13 +775,8 @@ class MainActivity : FlutterActivity() {
                 val batchStartNs = System.nanoTime()
                 process(entries)
                 val batchMs = (System.nanoTime() - batchStartNs) / 1_000_000.0
-                // adapt: aim for ~400ms confirmation latency (throughput-first), clamp 10..250
-                val perContact = batchMs / entries.size.coerceAtLeast(1)
-                emaPerContactMs = if (emaPerContactMs == 0.0) perContact else 0.65 * emaPerContactMs + 0.35 * perContact
-                if (emaPerContactMs > 0) {
-                    val target = (400.0 / emaPerContactMs).roundToInt()
-                    batchSize = target.coerceIn(10, 250)
-                }
+                // throughput-seeking sizing: probe sizes, keep the best measured rate
+                batchSize = sizer.onBatchDone(entries.size, batchMs)
             }
         } finally {
             try { idsWriter?.close() } catch (_: Exception) { }
@@ -1172,6 +1212,8 @@ class MainActivity : FlutterActivity() {
             "cpuMs" to (Process.getElapsedCpuTime() - cpu0),
             "ramBeforeKb" to ram0, "ramAfterKb" to ramAfter, "ramDeltaKb" to (ramAfter - ram0),
             "device" to "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            "batches" to ((createRes["batches"] as? Number)?.toInt() ?: 0),
+            "maxBatchMs" to ((createRes["maxBatchMs"] as? Number)?.toLong() ?: 0L),
             "providerErrors" to (((createRes["providerErrors"] as? Number)?.toInt() ?: 0) + delErrors),
             "skipNameRow" to skipNameRow,
             "stopped" to stoppedDuringCreate

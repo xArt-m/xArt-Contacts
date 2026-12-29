@@ -154,6 +154,7 @@ class _CreatePageState extends State<CreatePage> {
       'deletedVerified: ${r.i('deletedVerified')}  remaining: ${r.i('remainingAfterDelete')}',
       'deleteMs: ${r.i('deleteElapsedMs')}  deleteRate: ${secs('deleteRate')}',
       'totalMs: ${r.i('totalElapsedMs')}  cpuMs: ${r.i('cpuMs')}  ramDeltaKB: ${r.i('ramDeltaKb')}',
+      'batches: ${r.i('batches')}  maxBatchMs: ${r.i('maxBatchMs')}',
       'providerErrors: ${r.i('providerErrors')}  stopped: ${r.stopped}',
     ];
     return lines.join('\n');
