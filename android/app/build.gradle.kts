@@ -25,7 +25,8 @@ android {
 
     namespace = "com.xart.contacts"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // shared_preferences_android requires this NDK; newer NDKs are backward compatible.
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.xart.contacts"

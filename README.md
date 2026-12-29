@@ -17,15 +17,16 @@
 Push به `main` یا `workflow_dispatch` روی branch ← Actions:
 1. `flutter analyze`
 2. `flutter test`
-3. `./gradlew testDebugUnitTest` (تست‌های خالص Kotlin برای partition، identity و accounting)
+3. `cd android && ./gradlew :app:testDebugUnitTest --tests 'com.xart.contacts.*'` (تست‌های خالص Kotlin برای partition، identity و accounting)
 4. `flutter build apk --release`
+5. بررسی یکپارچگی ZIP، امضای APK، package/activity و checksum فایل APK دانلودشده از release
 
-خروجی‌ها به عنوان assets release `v5.0.0` منتشر می‌شوند: `app-release.apk`، `app-release.apk.sha256` و فایلهای diagnostics (`analysis.txt`، `test.txt`، `gradle-test.txt`). اگر secret امضا موجود نباشد، CI از debug keystore برای APK قابل نصب استفاده می‌کند.
+خروجی‌ها به عنوان assets release `v5.0.0` منتشر می‌شوند: `app-release.apk`، `app-release.apk.sha256` و فایلهای diagnostics (`analysis.txt`، `test.txt`، `gradle-test.txt`، `build-apk.txt` و `apk-validation.txt`). اگر secret امضا موجود نباشد، CI از debug keystore برای APK قابل نصب استفاده می‌کند.
 
 ## وضعیت صادقانهٔ validation
 - Kotlin native در این workspace با Kotlin compiler و stubهای Android/Flutter API کامپایل شد؛ ۱۴ تست خالص Kotlin پاس شد.
 - تست‌های simulated correctness (not device proof) پاس شدند: ۵۰۰ مخاطب با ۲۰ موتور و detailed events، جلوگیری از duplicate، cancel/resume، retry بعد از partial write، scale ۱۰٬۰۰۰ و benchmark matrix با delete تأییدشده.
-- Flutter analyze/tests و APK build توسط CI انجام می‌شود. **هیچ دستگاه Android واقعی یا ADB در این محیط در دسترس نیست؛ بنابراینbenchmark سرعت واقعی دستگاه، گزارش ۱۰٬۰۰۰ مخاطب واقعی و اثبات acceptance هنوز انجام نشده و ادعا نمی‌شود.** سرعت واقعی به ROM/CPU/Provider وابسته است و باید با بنچمارک داخلی روی گوشی اندازه‌گیری شود.
+- Flutter analyze/tests، APK build و اعتبارسنجی استاتیک APK توسط CI انجام می‌شود؛ نصب APK روی دستگاه هنوز اثبات نشده است. **هیچ دستگاه Android واقعی یا ADB در این محیط در دسترس نیست؛ بنابراین benchmark سرعت واقعی دستگاه، گزارش ۱۰٬۰۰۰ مخاطب واقعی و اثبات acceptance هنوز انجام نشده و ادعا نمی‌شود.** سرعت واقعی به ROM/CPU/Provider وابسته است و باید با بنچمارک داخلی روی گوشی اندازه‌گیری شود.
 - فقط برای شماره‌هایی استفاده کنید که مالک آن‌ها هستید یا اجازهٔ ذخیره‌شان را دارید.
 
 ## ساختار

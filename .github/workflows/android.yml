@@ -68,10 +68,9 @@ jobs:
       - name: Analyze
         run: |
           set -o pipefail
-          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analysis.txt
+          flutter analyze 2>&1 | tee analysis.txt
 
       - name: Test
-        continue-on-error: true
         run: |
           set -o pipefail
           flutter test 2>&1 | tee test.txt
@@ -82,7 +81,27 @@ jobs:
           cd android && ./gradlew :app:testDebugUnitTest --tests 'com.xart.contacts.*' --rerun-tasks 2>&1 | tee ../gradle-test.txt
 
       - name: Build release APK
-        run: flutter build apk --release
+        run: |
+          set -o pipefail
+          flutter build apk --release 2>&1 | tee build-apk.txt
+
+      - name: Validate release APK
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          test -x "$aapt"
+          echo "APK: $apk" | tee apk-validation.txt
+          python3 -m zipfile -t "$apk" 2>&1 | tee -a apk-validation.txt
+          "$apksigner" verify --verbose --print-certs "$apk" 2>&1 | tee -a apk-validation.txt
+          "$aapt" dump badging "$apk" 2>&1 | tee -a apk-validation.txt
+          sha256sum "$apk" 2>&1 | tee -a apk-validation.txt
+          grep -q "^package: name='com.xart.contacts' versionCode='6' versionName='5.0.0'" apk-validation.txt
+          grep -q "^launchable-activity: name='com.xart.contacts.MainActivity'" apk-validation.txt
+          echo "APK VALIDATION PASSED" | tee -a apk-validation.txt
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -101,11 +120,12 @@ jobs:
         run: |
           set -e
           mkdir -p release-assets
-          if [ -f build/app/outputs/flutter-apk/app-release.apk ]; then
+          if [ -f build/app/outputs/flutter-apk/app-release.apk ] && \
+             grep -q '^APK VALIDATION PASSED$' apk-validation.txt 2>/dev/null; then
             cp build/app/outputs/flutter-apk/app-release.apk release-assets/app-release.apk
             (cd release-assets && sha256sum app-release.apk > app-release.apk.sha256)
           fi
-          for f in analysis.txt test.txt gradle-test.txt; do
+          for f in analysis.txt test.txt gradle-test.txt build-apk.txt apk-validation.txt; do
             if [ -f "$f" ]; then cp "$f" release-assets/; fi
           done
           {
@@ -120,7 +140,7 @@ jobs:
               echo
               cat release-assets/app-release.apk.sha256
             fi
-            for f in analysis.txt test.txt gradle-test.txt; do
+            for f in analysis.txt test.txt gradle-test.txt build-apk.txt apk-validation.txt; do
               if [ -f "$f" ]; then
                 echo
                 echo "## $f"
@@ -142,3 +162,18 @@ jobs:
           else
             echo "No release assets to upload"
           fi
+
+      - name: Verify published APK download
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/xart-published
+          mkdir -p /tmp/xart-published
+          gh release download v5.0.0 --repo "$GITHUB_REPOSITORY" \
+            --pattern app-release.apk --dir /tmp/xart-published
+          expected="$(sha256sum build/app/outputs/flutter-apk/app-release.apk | awk '{print $1}')"
+          actual="$(sha256sum /tmp/xart-published/app-release.apk | awk '{print $1}')"
+          test "$expected" = "$actual"
+          echo "Published APK download matches build SHA-256: $actual"
