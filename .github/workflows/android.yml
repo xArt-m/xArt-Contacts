@@ -91,8 +91,9 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
 
-      # Publish the APK, SHA-256 and diagnostics as GitHub release assets so
-      # they can be downloaded without relying on artifact storage redirects.
+      # Publish the APK and diagnostics as release assets. The release body also
+      # contains the checksum and text diagnostics so they remain readable via
+      # the GitHub API even when asset-storage redirects are unavailable.
       - name: Upload release assets
         if: always()
         env:
@@ -107,11 +108,37 @@ jobs:
           for f in analysis.txt test.txt gradle-test.txt; do
             if [ -f "$f" ]; then cp "$f" release-assets/; fi
           done
-          if [ -z "$(ls -A release-assets)" ]; then
-            echo "No release assets to upload"
-            exit 0
-          fi
+          {
+            echo "# xArt Contacts 5.0.0 CI"
+            echo
+            echo "Commit: \`$GITHUB_SHA\`"
+            echo "Branch: \`$GITHUB_REF_NAME\`"
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            if [ -f release-assets/app-release.apk.sha256 ]; then
+              echo
+              echo "## APK SHA-256"
+              echo
+              cat release-assets/app-release.apk.sha256
+            fi
+            for f in analysis.txt test.txt gradle-test.txt; do
+              if [ -f "$f" ]; then
+                echo
+                echo "## $f"
+                echo
+                echo '```text'
+                head -c 60000 "$f"
+                echo
+                echo '```'
+              fi
+            done
+          } > release-notes.md
           if ! gh release view v5.0.0 >/dev/null 2>&1; then
-            gh release create v5.0.0 --title "xArt Contacts 5.0.0" --notes "CI build and diagnostics for xArt Contacts 5.0.0"
+            gh release create v5.0.0 --title "xArt Contacts 5.0.0" --notes-file release-notes.md
+          else
+            gh release edit v5.0.0 --notes-file release-notes.md
           fi
-          gh release upload v5.0.0 release-assets/* --clobber
+          if [ -n "$(ls -A release-assets)" ]; then
+            gh release upload v5.0.0 release-assets/* --clobber
+          else
+            echo "No release assets to upload"
+          fi
