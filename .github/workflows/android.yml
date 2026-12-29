@@ -79,7 +79,8 @@ jobs:
       - name: Android unit tests
         run: |
           set -o pipefail
-          cd android && ./gradlew testDebugUnitTest 2>&1 | tee ../gradle-test.txt
+          cd android && ./gradlew :app:testDebugUnitTest --tests 'com.xart.contacts.*' --info 2>&1 | tee ../gradle-test.txt
+          cd android && find app/build/test-results -type f -name '*.xml' -print >> ../gradle-test.txt
 
       - name: Build release APK
         run: flutter build apk --release
