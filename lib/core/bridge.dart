@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'gen.dart';
 
 class OpResult {
   final Map<String, dynamic> m;
@@ -23,9 +24,68 @@ class Bridge {
 
   static Future<bool> permissions() async => await _ch.invokeMethod<bool>('requestPermissions') ?? false;
 
-  static Future<OpResult> create({required String phone, required String name, required int count, required String batchId, bool allowDuplicates = false}) async {
-    final r = await _ch.invokeMapMethod<String, dynamic>('createContacts', {'startPhone': phone, 'baseName': name, 'count': count, 'batchId': batchId, 'allowDuplicates': allowDuplicates});
+  /// Starts the 20-engine parallel create run. [writers] 0 = auto (adaptive),
+  /// [engines] logical engines (default 20), [batchSize] contacts per transaction.
+  static Future<OpResult> create({
+    required String phone,
+    required String name,
+    required int count,
+    required String batchId,
+    bool allowDuplicates = false,
+    int engines = kEngineCount,
+    int writers = 0,
+    int batchSize = kDefaultBatchSize,
+    bool resume = false,
+  }) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('createContacts', {
+      'startPhone': phone,
+      'baseName': name,
+      'count': count,
+      'batchId': batchId,
+      'allowDuplicates': allowDuplicates,
+      'engines': engines,
+      'writers': writers,
+      'batchSize': batchSize,
+      'resume': resume,
+    });
     return OpResult(r ?? <String, dynamic>{});
+  }
+
+  static Future<void> pause() async => _ch.invokeMethod<bool>('pauseCreation');
+
+  static Future<void> resumeRun() async => _ch.invokeMethod<bool>('resumeCreation');
+
+  /// Saved (interrupted) run parameters, or empty when there is nothing to resume.
+  static Future<Map<String, dynamic>> runState() async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('getRunState');
+    return r ?? <String, dynamic>{};
+  }
+
+  static Future<void> clearRunState() async => _ch.invokeMethod<bool>('clearRunState');
+
+  /// Runs the mandatory benchmark sizes (create → verify → delete) and returns rows + text report.
+  static Future<({List<Map<String, dynamic>> rows, String report})> benchmark({
+    required String phone,
+    required String name,
+    required List<int> sizes,
+    bool allowDuplicates = false,
+    int writers = 0,
+    int batchSize = kDefaultBatchSize,
+  }) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('benchmark', {
+      'startPhone': phone,
+      'baseName': name,
+      'sizes': sizes,
+      'allowDuplicates': allowDuplicates,
+      'writers': writers,
+      'batchSize': batchSize,
+    });
+    final raw = (r?['rows'] as List?) ?? const [];
+    final rows = <Map<String, dynamic>>[];
+    for (final e in raw) {
+      if (e is Map) rows.add(Map<String, dynamic>.from(e));
+    }
+    return (rows: rows, report: '${r?['report'] ?? ''}');
   }
 
   /// How many of the numbers start..start+count-1 already exist on the device (+ up to 5 samples).

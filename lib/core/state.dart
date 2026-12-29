@@ -2,24 +2,141 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'bridge.dart';
+import 'gen.dart';
 import 'i18n.dart';
 import 'theme.dart';
 
 enum OpKind { none, create, delete }
 enum OpPhase { idle, running, done, stopped, error }
 
+/// One logical engine's live snapshot (mirrors the Kotlin `EngineState`).
+class EngineUi {
+  final int id, start, end, created, skipped, failed, processed;
+  final String status;
+  final double rate;
+  const EngineUi({
+    required this.id,
+    required this.start,
+    required this.end,
+    required this.created,
+    required this.skipped,
+    required this.failed,
+    required this.processed,
+    required this.status,
+    required this.rate,
+  });
+
+  int get size => end - start;
+  int get remaining => (size - processed).clamp(0, size);
+  double get frac => size <= 0 ? 1.0 : (processed / size).clamp(0.0, 1.0);
+
+  factory EngineUi.fromMap(Map<String, dynamic> m) => EngineUi(
+        id: (m['id'] as num?)?.toInt() ?? 0,
+        start: (m['start'] as num?)?.toInt() ?? 0,
+        end: (m['end'] as num?)?.toInt() ?? 0,
+        created: (m['created'] as num?)?.toInt() ?? 0,
+        skipped: (m['skipped'] as num?)?.toInt() ?? 0,
+        failed: (m['failed'] as num?)?.toInt() ?? 0,
+        processed: (m['processed'] as num?)?.toInt() ?? 0,
+        status: '${m['status'] ?? 'IDLE'}',
+        rate: (m['rate'] as num?)?.toDouble() ?? 0,
+      );
+}
+
+List<EngineUi> parseEngines(dynamic raw) {
+  final out = <EngineUi>[];
+  if (raw is List) {
+    for (final e in raw) {
+      if (e is Map) out.add(EngineUi.fromMap(Map<String, dynamic>.from(e)));
+    }
+  }
+  out.sort((a, b) => a.id.compareTo(b.id));
+  return out;
+}
+
 /// Snapshot of the running / last operation. The capsule and pages listen to [AppState.op].
 class OpState {
   final OpKind kind;
   final OpPhase phase;
-  final int total, processed, created, skipped, failed, deleted;
-  final double rate;
+  final int total, processed, created, skipped, failed, deleted, verified, writers, batchSize;
+  final double rate, partitionMs, prepMs, gateMs, totalMs, elapsedMs;
+  final bool paused;
+  final List<EngineUi> engines;
   final String message;
-  const OpState({this.kind = OpKind.none, this.phase = OpPhase.idle, this.total = 0, this.processed = 0, this.created = 0, this.skipped = 0, this.failed = 0, this.deleted = 0, this.rate = 0, this.message = ''});
+  const OpState({
+    this.kind = OpKind.none,
+    this.phase = OpPhase.idle,
+    this.total = 0,
+    this.processed = 0,
+    this.created = 0,
+    this.skipped = 0,
+    this.failed = 0,
+    this.deleted = 0,
+    this.verified = -1,
+    this.writers = 0,
+    this.batchSize = 0,
+    this.rate = 0,
+    this.partitionMs = 0,
+    this.prepMs = 0,
+    this.gateMs = 0,
+    this.totalMs = 0,
+    this.elapsedMs = 0,
+    this.paused = false,
+    this.engines = const [],
+    this.message = '',
+  });
   bool get running => phase == OpPhase.running;
-  OpState copy({OpKind? kind, OpPhase? phase, int? total, int? processed, int? created, int? skipped, int? failed, int? deleted, double? rate, String? message}) => OpState(
-        kind: kind ?? this.kind, phase: phase ?? this.phase, total: total ?? this.total, processed: processed ?? this.processed, created: created ?? this.created,
-        skipped: skipped ?? this.skipped, failed: failed ?? this.failed, deleted: deleted ?? this.deleted, rate: rate ?? this.rate, message: message ?? this.message);
+  int get remaining => (total - processed).clamp(0, total < 0 ? 0 : total);
+  double get avgRate => totalMs > 0 ? created * 1000.0 / totalMs : rate;
+  double get etaSec {
+    if (!running || rate <= 0 || remaining <= 0) return 0;
+    return remaining / rate;
+  }
+
+  OpState copy({
+    OpKind? kind,
+    OpPhase? phase,
+    int? total,
+    int? processed,
+    int? created,
+    int? skipped,
+    int? failed,
+    int? deleted,
+    int? verified,
+    int? writers,
+    int? batchSize,
+    double? rate,
+    double? partitionMs,
+    double? prepMs,
+    double? gateMs,
+    double? totalMs,
+    double? elapsedMs,
+    bool? paused,
+    List<EngineUi>? engines,
+    String? message,
+  }) =>
+      OpState(
+        kind: kind ?? this.kind,
+        phase: phase ?? this.phase,
+        total: total ?? this.total,
+        processed: processed ?? this.processed,
+        created: created ?? this.created,
+        skipped: skipped ?? this.skipped,
+        failed: failed ?? this.failed,
+        deleted: deleted ?? this.deleted,
+        verified: verified ?? this.verified,
+        writers: writers ?? this.writers,
+        batchSize: batchSize ?? this.batchSize,
+        rate: rate ?? this.rate,
+        partitionMs: partitionMs ?? this.partitionMs,
+        prepMs: prepMs ?? this.prepMs,
+        gateMs: gateMs ?? this.gateMs,
+        totalMs: totalMs ?? this.totalMs,
+        elapsedMs: elapsedMs ?? this.elapsedMs,
+        paused: paused ?? this.paused,
+        engines: engines ?? this.engines,
+        message: message ?? this.message,
+      );
 }
 
 class AppState extends ChangeNotifier {
@@ -61,7 +178,18 @@ class AppState extends ChangeNotifier {
     final o = op.value;
     if (!o.running) return;
     if (e == 'creationProgress') {
-      op.value = o.copy(created: (d['created'] as num?)?.toInt(), skipped: (d['skipped'] as num?)?.toInt(), failed: (d['failed'] as num?)?.toInt(), processed: (d['processed'] as num?)?.toInt(), rate: (d['rate'] as num?)?.toDouble());
+      op.value = o.copy(
+        created: (d['created'] as num?)?.toInt(),
+        skipped: (d['skipped'] as num?)?.toInt(),
+        failed: (d['failed'] as num?)?.toInt(),
+        processed: (d['processed'] as num?)?.toInt(),
+        rate: (d['rate'] as num?)?.toDouble(),
+        elapsedMs: (d['elapsedMs'] as num?)?.toDouble(),
+        paused: d['paused'] == true,
+        writers: (d['writers'] as num?)?.toInt(),
+        batchSize: (d['batchSize'] as num?)?.toInt(),
+        engines: parseEngines(d['engines']),
+      );
     } else if (e == 'deleteProgress') {
       op.value = o.copy(deleted: (d['done'] as num?)?.toInt(), processed: (d['done'] as num?)?.toInt(), total: (d['total'] as num?)?.toInt(), rate: (d['rate'] as num?)?.toDouble());
     }
@@ -132,15 +260,51 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ operations
-  Future<void> runCreate(String phone, String name, int count, {bool allowDuplicates = false}) async {
+  Future<void> runCreate(
+    String phone,
+    String name,
+    int count, {
+    bool allowDuplicates = false,
+    int engines = kEngineCount,
+    int writers = 0,
+    int batchSize = kDefaultBatchSize,
+    bool resume = false,
+  }) async {
     if (op.value.running) return;
-    op.value = OpState(kind: OpKind.create, phase: OpPhase.running, total: count);
+    op.value = OpState(kind: OpKind.create, phase: OpPhase.running, total: count, batchSize: batchSize);
     try {
       if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
-      final r = await Bridge.create(phone: phone, name: name, count: count, batchId: 'xart_${DateTime.now().microsecondsSinceEpoch}', allowDuplicates: allowDuplicates);
+      final r = await Bridge.create(
+        phone: phone,
+        name: name,
+        count: count,
+        batchId: 'xart_${DateTime.now().microsecondsSinceEpoch}',
+        allowDuplicates: allowDuplicates,
+        engines: engines,
+        writers: writers,
+        batchSize: batchSize,
+        resume: resume,
+      );
+      // A run that created contacts is "done" even if a few items failed —
+      // the failed count is reported in the dashboard, not hidden as an error.
+      final hardError = r.error != null && r.i('created') == 0;
       op.value = op.value.copy(
-        phase: r.error != null ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done),
-        created: r.i('created'), skipped: r.i('skipped'), failed: r.i('failed'), processed: r.i('processed'), rate: r.d('rate'), message: r.error ?? '',
+        phase: hardError ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done),
+        created: r.i('created'),
+        skipped: r.i('skipped'),
+        failed: r.i('failed'),
+        processed: r.i('processed'),
+        verified: r.i('verified'),
+        writers: r.i('writers'),
+        batchSize: r.i('batchSize'),
+        rate: r.d('rate'),
+        partitionMs: r.d('partitionMs'),
+        prepMs: r.d('prepMs'),
+        gateMs: r.d('gateMs'),
+        totalMs: r.d('totalMs'),
+        elapsedMs: r.d('elapsedMs'),
+        engines: parseEngines(r.m['engines']),
+        message: r.error ?? '',
       );
       buzz(true);
     } on PlatformException catch (e) {
@@ -159,7 +323,12 @@ class AppState extends ChangeNotifier {
       final r = phone == null ? await Bridge.deleteCreated() : await Bridge.deleteRange(phone, count);
       op.value = op.value.copy(
         phase: r.error != null ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done),
-        deleted: r.i('deleted'), failed: r.i('remaining'), processed: r.i('requested'), total: r.i('requested'), rate: r.d('rate'), message: r.error ?? ((r.m['method'] as String?) ?? ''),
+        deleted: r.i('deleted'),
+        failed: r.i('remaining'),
+        processed: r.i('requested'),
+        total: r.i('requested'),
+        rate: r.d('rate'),
+        message: r.error ?? ((r.m['method'] as String?) ?? ''),
       );
       buzz(true);
     } on PlatformException catch (e) {
@@ -173,6 +342,16 @@ class AppState extends ChangeNotifier {
   Future<void> stop() async {
     if (!op.value.running) return;
     await Bridge.stop();
+  }
+
+  Future<void> pause() async {
+    if (!op.value.running) return;
+    await Bridge.pause();
+  }
+
+  Future<void> resumeRun() async {
+    if (!op.value.running) return;
+    await Bridge.resumeRun();
   }
 
   void clearOp() => op.value = const OpState();

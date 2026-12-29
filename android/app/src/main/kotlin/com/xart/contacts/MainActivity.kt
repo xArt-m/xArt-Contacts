@@ -20,10 +20,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Offline contact tool. Speed notes:
- *  - inserts: 120 contacts (360 ops) per applyBatch, aggregation disabled (no per-contact matching),
- *    one lightweight marker (RawContacts.SOURCE_ID) instead of an extra Note row, raw ids recorded from results
- *  - deletes: by exact raw ids, many ids per statement, several statements per applyBatch (= one transaction)
+ * Offline contact tool.
+ *
+ * Creation runs on the 20-engine coordinator ([CreateEngine]): deterministic
+ * partition → central duplicate pre-scan → common start gate → 20 logical
+ * engines feeding one bounded write queue drained by an adaptive writer pool.
+ * Deletes keep the proven multi-stage verified delete below.
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "com.xart.contacts/native"
@@ -34,11 +36,15 @@ class MainActivity : FlutterActivity() {
     private val cancelRequested = AtomicBoolean(false)
     private val maxContactsPerRequest = 100000
     private val maxRangeDelete = 100000
-    private val contactsPerBatch = 200
     private val deleteIdsPerStatement = 400
     private val deleteStatementsPerBatch = 6
     private val markerPrefix = "xArtContacts:"
     private val idsFile by lazy { File(filesDir, "created_raw_ids.txt") }
+    private val engine by lazy {
+        CreateEngine(contentResolver, idsFile, File(filesDir, "run_state.txt")) { data ->
+            progress("creationProgress", data)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -53,12 +59,52 @@ class MainActivity : FlutterActivity() {
                     val count = call.argument<Int>("count") ?: 0
                     val batchId = call.argument<String>("batchId") ?: UUID.randomUUID().toString()
                     val allowDup = call.argument<Boolean>("allowDuplicates") ?: false
+                    val engines = (call.argument<Int>("engines") ?: CreateEngine.DEFAULT_ENGINES).coerceIn(1, 64)
+                    val writers = call.argument<Int>("writers") ?: CreateEngine.AUTO_WRITERS
+                    val batchSize = (call.argument<Int>("batchSize") ?: CreateEngine.DEFAULT_BATCH_SIZE)
+                        .coerceIn(CreateEngine.MIN_BATCH_SIZE, CreateEngine.MAX_BATCH_SIZE)
+                    val resume = call.argument<Boolean>("resume") ?: false
                     if (!phone.matches(Regex("\\d{7,15}")) || name.length > 60 || count !in 1..maxContactsPerRequest) {
                         result.error("invalid_args", "Invalid contact generation arguments", null); return@setMethodCallHandler
                     }
-                    runJob(result) { createJob(phone, name, count, batchId, allowDup) }
+                    val first = phone.toLongOrNull()
+                    val max = "9".repeat(phone.length).toLongOrNull()
+                    if (first == null || max == null || first + count - 1 > max) {
+                        result.error("invalid_args", "Generated phone number exceeds input length", null); return@setMethodCallHandler
+                    }
+                    runJob(result) { engine.run(phone, name, count, batchId, allowDup, engines, writers, batchSize, resume) }
                 }
-                "stopCreation" -> { cancelRequested.set(true); result.success(true) }
+                "pauseCreation" -> { engine.pause(); result.success(true) }
+                "resumeCreation" -> { engine.resume(); result.success(true) }
+                "stopCreation" -> { cancelRequested.set(true); engine.cancel(); result.success(true) }
+                "getRunState" -> {
+                    if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
+                    runJob(result) { engine.readRunState() }
+                }
+                "clearRunState" -> { engine.clearRunState(); result.success(true) }
+                "benchmark" -> {
+                    if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
+                    val phone = call.argument<String>("startPhone") ?: ""
+                    val name = call.argument<String>("baseName") ?: ""
+                    val allowDup = call.argument<Boolean>("allowDuplicates") ?: false
+                    val writers = call.argument<Int>("writers") ?: CreateEngine.AUTO_WRITERS
+                    val batchSize = (call.argument<Int>("batchSize") ?: CreateEngine.DEFAULT_BATCH_SIZE)
+                        .coerceIn(CreateEngine.MIN_BATCH_SIZE, CreateEngine.MAX_BATCH_SIZE)
+                    val sizes = (call.argument<List<*>>("sizes") ?: emptyList<Any>())
+                        .mapNotNull { (it as? Number)?.toInt() }
+                        .filter { it in 1..maxContactsPerRequest }
+                        .take(10)
+                    if (!phone.matches(Regex("\\d{7,15}")) || name.length > 60 || sizes.isEmpty()) {
+                        result.error("invalid_args", "Invalid benchmark arguments", null); return@setMethodCallHandler
+                    }
+                    val first = phone.toLongOrNull()
+                    val max = "9".repeat(phone.length).toLongOrNull()
+                    val biggest = sizes.maxOrNull() ?: 0
+                    if (first == null || max == null || first + biggest - 1 > max) {
+                        result.error("invalid_args", "Generated phone number exceeds input length", null); return@setMethodCallHandler
+                    }
+                    runJob(result) { engine.benchmark(sizes, phone, name, allowDup, writers, batchSize) }
+                }
                 "previewCreate" -> {
                     if (!hasPermission()) { result.error("permission", "Contacts permission is required", null); return@setMethodCallHandler }
                     val phone = call.argument<String>("startPhone") ?: ""
@@ -167,11 +213,6 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) { }
     }
 
-    private fun appendIds(ids: List<Long>) {
-        if (ids.isEmpty()) return
-        try { idsFile.appendText(ids.joinToString("\n", postfix = "\n")) } catch (_: Exception) { }
-    }
-
     private fun aliveRawIds(ids: Collection<Long>): List<Long> {
         val out = ArrayList<Long>()
         ids.toList().chunked(500).forEach { chunk ->
@@ -216,105 +257,6 @@ class MainActivity : FlutterActivity() {
 
     private fun progress(event: String, data: Map<String, Any?>) {
         runOnUiThread { methodChannel?.invokeMethod(event, data) }
-    }
-
-    // ------------------------------------------------------------------ create
-    private fun createJob(startPhone: String, baseName: String, count: Int, batchId: String, allowDuplicates: Boolean): Map<String, Any?> {
-        val started = System.nanoTime()
-        var created = 0; var skipped = 0; var failed = 0; var processed = 0
-        var error: String? = null
-        val first = startPhone.toLongOrNull() ?: throw IllegalArgumentException("Phone number is out of range")
-        val max = "9".repeat(startPhone.length).toLong()
-        if (first + count - 1 > max) throw IllegalArgumentException("Generated phone number exceeds input length")
-
-        val marker = "$markerPrefix$batchId"
-        val seen = existingKeys()
-        var useNote = false
-        var markerChecked = false
-
-        var start = 0
-        while (start < count) {
-            if (cancelRequested.get()) break
-            val end = minOf(start + contactsPerBatch, count)
-            val ops = ArrayList<ContentProviderOperation>((end - start) * 4)
-            val rawIndexes = ArrayList<Int>()
-            val keys = ArrayList<String>()
-            for (index in start until end) {
-                val phone = (first + index).toString().padStart(startPhone.length, '0')
-                val key = numberKey(phone)
-                if (!allowDuplicates && seen.contains(key)) { skipped++; continue }
-                val name = if (baseName.isBlank()) "xArt Contact ${index + 1}" else if (index == 0) baseName.trim() else "${baseName.trim()} ${index + 1}"
-                val rawIndex = ops.size
-                rawIndexes.add(rawIndex)
-                ops.add(
-                    ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
-                        .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
-                        .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
-                        .withValue(ContactsContract.RawContacts.AGGREGATION_MODE, ContactsContract.RawContacts.AGGREGATION_MODE_DISABLED)
-                        .withValue(ContactsContract.RawContacts.SOURCE_ID, marker)
-                        .build()
-                )
-                ops.add(
-                    ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                        .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
-                        .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
-                        .build()
-                )
-                ops.add(
-                    ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                        .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
-                        .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, phone)
-                        .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
-                        .build()
-                )
-                if (useNote) {
-                    ops.add(
-                        ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                            .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
-                            .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
-                            .withValue(ContactsContract.CommonDataKinds.Note.NOTE, marker)
-                            .build()
-                    )
-                }
-                keys.add(key)
-            }
-
-            if (ops.isNotEmpty()) {
-                try {
-                    val results = contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-                    appendIds(rawIndexes.mapNotNull { results.getOrNull(it)?.uri?.lastPathSegment?.toLongOrNull() })
-                    created += keys.size
-                    seen.addAll(keys)
-                    if (!markerChecked) {
-                        // Some ROMs drop SOURCE_ID: verify once and fall back to a Note marker for the rest.
-                        markerChecked = true
-                        var found = 0
-                        contentResolver.query(
-                            ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
-                            "${ContactsContract.RawContacts.SOURCE_ID}=?", arrayOf(marker), null
-                        )?.use { found = it.count }
-                        if (found == 0) useNote = true
-                    }
-                } catch (e: Exception) {
-                    failed += keys.size
-                    error = e.message ?: "Contact provider error"
-                    processed += (end - start)
-                    break
-                }
-            }
-            processed += (end - start)
-            val elapsedMs = (System.nanoTime() - started) / 1_000_000.0
-            progress("creationProgress", mapOf("created" to created, "skipped" to skipped, "failed" to failed, "processed" to processed, "rate" to if (elapsedMs > 0) created * 1000.0 / elapsedMs else 0.0))
-            start = end
-        }
-        val elapsedMs = (System.nanoTime() - started) / 1_000_000.0
-        return mapOf(
-            "requested" to count, "created" to created, "skipped" to skipped, "failed" to failed, "processed" to processed,
-            "remaining" to (count - processed).coerceAtLeast(0), "elapsedMs" to elapsedMs.toLong(),
-            "rate" to if (elapsedMs > 0) created * 1000.0 / elapsedMs else 0.0, "stopped" to cancelRequested.get(), "error" to error
-        )
     }
 
     // ------------------------------------------------------------------ preview / list
@@ -445,6 +387,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         cancelRequested.set(true)
+        engine.cancel()
         executor.shutdown()
         super.onDestroy()
     }
