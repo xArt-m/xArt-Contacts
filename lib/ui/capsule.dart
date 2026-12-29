@@ -138,6 +138,13 @@ class _OpCapsuleState extends State<OpCapsule> {
           final col = o.running ? C.warn : (err ? C.err : C.ok);
           final frac = o.total > 0 ? (o.processed / o.total).clamp(0.0, 1.0) : 0.0;
           final title = o.running ? (isCreate ? 'creating'.tr : 'deleting'.tr) : (err ? 'op_error'.tr : (stopped ? 'op_stopped'.tr : 'op_done'.tr));
+          String? engineError;
+          for (final e in o.engines) {
+            if (e.error.isNotEmpty) {
+              engineError = 'M${e.id.toString().padLeft(2, '0')}: ${e.error}';
+              break;
+            }
+          }
           return FrostBox(
             radius: 26,
             accent: col,
@@ -154,11 +161,41 @@ class _OpCapsuleState extends State<OpCapsule> {
               if (isCreate && o.engines.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 EngineStrip(engines: o.engines),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    for (final e in o.engines)
+                      Tooltip(
+                        message: 'M${e.id.toString().padLeft(2, '0')} ${e.status} • ${e.created}/${e.size} • ✕${e.failed + e.unknown}${e.error.isEmpty ? '' : ' • ${e.error}'}',
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            color: engineColor(e.status).o(0.16),
+                            border: Border.all(color: engineColor(e.status).o(0.5)),
+                          ),
+                          child: Text('M${e.id.toString().padLeft(2, '0')}', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: engineColor(e.status))),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 Directionality(
                   textDirection: TextDirection.ltr,
                   child: Text(
-                    'M01–M${o.engines.length.toString().padLeft(2, '0')}  •  ${o.rate.toStringAsFixed(0)}/s${o.paused ? '  •  ${'paused_label'.tr}' : ''}',
+                    'req ${o.total}  •  created ${o.created}  •  remaining ${o.remaining}  •  failed ${o.failed + o.unknown}',
+                    style: const TextStyle(color: C.text2, fontSize: 11),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(
+                    '${o.rate.toStringAsFixed(0)}/s instant  •  ${o.avgRate.toStringAsFixed(0)}/s avg  •  '
+                    '${fmtMs(o.running ? o.elapsedMs : o.totalMs)} elapsed  •  ETA ${o.running ? fmtSec(o.etaSec) : '—'}'
+                    '${o.paused ? '  •  ${'paused_label'.tr}' : ''}',
                     style: const TextStyle(color: C.text2, fontSize: 11),
                   ),
                 ),
@@ -167,11 +204,12 @@ class _OpCapsuleState extends State<OpCapsule> {
               Directionality(
                 textDirection: TextDirection.ltr,
                 child: Text(
-                  isCreate ? '+${o.created}   ≡${o.skipped}   ✕${o.failed}   •   ${o.rate.toStringAsFixed(0)}/s' : '−${o.deleted}${o.failed > 0 ? '   ⚠${o.failed}' : ''}   •   ${o.rate.toStringAsFixed(0)}/s',
+                  isCreate ? '+${o.created}   ≡${o.skipped}   ✕${o.failed + o.unknown}   •   ${o.rate.toStringAsFixed(0)}/s' : '−${o.deleted}${o.failed > 0 ? '   ⚠${o.failed}' : ''}   •   ${o.rate.toStringAsFixed(0)}/s',
                   style: const TextStyle(color: C.text2, fontSize: 12.5),
                 ),
               ),
               if (err && o.message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(o.message == 'perm' ? 'perm_denied'.tr : o.message, style: const TextStyle(color: C.err, fontSize: 12))),
+              if (engineError != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(engineError!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.err, fontSize: 11))),
               if (err && o.message.startsWith('blocked')) ...[const SizedBox(height: 10), GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings)],
               if (o.running && isCreate) ...[
                 const SizedBox(height: 12),

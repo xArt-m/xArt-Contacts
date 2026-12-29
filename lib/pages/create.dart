@@ -151,7 +151,7 @@ class _CreatePageState extends State<CreatePage> {
     if (mounted) setState(() => savedRun = null);
   }
 
-  Future<void> _benchmark() async {
+  Future<void> _benchmark({bool matrix = false}) async {
     final e = _validate();
     setState(() => error = e);
     if (e != null) return;
@@ -164,7 +164,23 @@ class _CreatePageState extends State<CreatePage> {
     });
     try {
       if (!await Bridge.permissions()) throw 'perm';
-      final r = await Bridge.benchmark(phone: p, name: nm, sizes: const [500, 1000, 5000, 10000], writers: writers, batchSize: batchSize);
+      final r = matrix
+          ? await Bridge.benchmark(
+              phone: p,
+              name: nm,
+              sizes: const [500, 1000],
+              writers: writers,
+              batchSize: batchSize,
+              writerCounts: const [1, 2, 4, 8],
+              batchSizes: const [50, 100, 200],
+            )
+          : await Bridge.benchmark(
+              phone: p,
+              name: nm,
+              sizes: const [500, 1000, 5000, 10000],
+              writers: writers,
+              batchSize: batchSize,
+            );
       if (mounted) {
         setState(() {
           benchRows = r.rows;
@@ -294,6 +310,8 @@ class _CreatePageState extends State<CreatePage> {
             Glass(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Text('benchmark_note'.tr, style: const TextStyle(color: C.text2, fontSize: 12, height: 1.6)),
+                const SizedBox(height: 6),
+                Text('benchmark_matrix_note'.tr, style: const TextStyle(color: C.text2, fontSize: 11.5, height: 1.5)),
                 const SizedBox(height: 12),
                 if (benchRunning)
                   const Padding(
@@ -301,7 +319,11 @@ class _CreatePageState extends State<CreatePage> {
                     child: Center(child: SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2.4, color: C.cyan))),
                   )
                 else
-                  GlassButton(label: 'benchmark_run'.tr, icon: Icons.speed_rounded, color: C.purple, onPressed: busy ? null : _benchmark),
+                  Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    GlassButton(label: 'benchmark_run'.tr, icon: Icons.speed_rounded, color: C.purple, onPressed: busy ? null : () => _benchmark()),
+                    const SizedBox(height: 8),
+                    GlassButton(label: 'benchmark_matrix'.tr, icon: Icons.account_tree_rounded, color: C.blue, onPressed: busy ? null : () => _benchmark(matrix: true)),
+                  ]),
                 if (benchRows.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   for (final r in benchRows)
@@ -310,13 +332,26 @@ class _CreatePageState extends State<CreatePage> {
                       child: Directionality(
                         textDirection: TextDirection.ltr,
                         child: Text(
-                          'n=${r['count']}  created=${r['created']}  verified=${r['verified']}  failed=${r['failed']}  '
+                          'n=${r['count']}  w=${r['writersRequested'] ?? r['writers']}  b=${r['batchSizeRequested'] ?? r['batchSize']}  '
+                          'created=${r['created']}  verified=${r['verified']}  failed=${r['failed']}  unknown=${r['unknown']}  '
                           'time=${fmtMs((r['totalMs'] as num?)?.toDouble() ?? 0)}  rate=${((r['rate'] as num?)?.toDouble() ?? 0).toStringAsFixed(0)}/s  '
-                          'deleted=${r['deleted']}  remaining=${r['remaining']}',
+                          'deleted=${r['deleted']}  remaining=${r['remaining']}${r['error'] == null ? '' : '  error=${r['error']}'}',
                           style: const TextStyle(fontSize: 11.5, height: 1.5),
                         ),
                       ),
                     ),
+                ],
+                if (benchReport.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ExpansionTile(
+                    title: Text('benchmark_report'.tr, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                    children: [
+                      SelectableText(
+                        benchReport,
+                        style: const TextStyle(fontSize: 10, fontFamily: 'monospace', height: 1.4),
+                      ),
+                    ],
+                  ),
                 ],
               ]),
             ),

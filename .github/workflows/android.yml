@@ -12,7 +12,7 @@ on:
       - '.github/workflows/android.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -66,11 +66,20 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        run: |
+          set -o pipefail
+          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analysis.txt
 
       - name: Test
         continue-on-error: true
-        run: flutter test
+        run: |
+          set -o pipefail
+          flutter test 2>&1 | tee test.txt
+
+      - name: Android unit tests
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest 2>&1 | tee gradle-test.txt
 
       - name: Build release APK
         run: flutter build apk --release
@@ -81,3 +90,28 @@ jobs:
           name: xart-contacts-v5.0.0
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
+
+      # Publish the APK, SHA-256 and diagnostics as GitHub release assets so
+      # they can be downloaded without relying on artifact storage redirects.
+      - name: Upload release assets
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p release-assets
+          if [ -f build/app/outputs/flutter-apk/app-release.apk ]; then
+            cp build/app/outputs/flutter-apk/app-release.apk release-assets/app-release.apk
+            (cd release-assets && sha256sum app-release.apk > app-release.apk.sha256)
+          fi
+          for f in analysis.txt test.txt gradle-test.txt; do
+            if [ -f "$f" ]; then cp "$f" release-assets/; fi
+          done
+          if [ -z "$(ls -A release-assets)" ]; then
+            echo "No release assets to upload"
+            exit 0
+          fi
+          if ! gh release view v5.0.0 >/dev/null 2>&1; then
+            gh release create v5.0.0 --title "xArt Contacts 5.0.0" --notes "CI build and diagnostics for xArt Contacts 5.0.0"
+          fi
+          gh release upload v5.0.0 release-assets/* --clobber
