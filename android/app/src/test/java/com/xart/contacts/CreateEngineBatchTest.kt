@@ -38,6 +38,9 @@ class CreateEngineBatchTest {
         }
 
         fun rawCursor(selection: String?): MatrixCursor {
+            if (selection?.contains("SOURCE_ID=?") == true || selection?.contains("NOTE=?") == true) {
+                return MatrixCursor(arrayOf(ContactsContract.RawContacts._ID))
+            }
             val wanted = requestedIds(selection) ?: rawIds.keys.toList()
             val cursor = MatrixCursor(arrayOf(ContactsContract.RawContacts._ID))
             for (id in wanted) if (rawIds.containsKey(id)) cursor.addRow(arrayOf<Any?>(id))
@@ -45,6 +48,9 @@ class CreateEngineBatchTest {
         }
 
         fun dataCursor(selection: String?): MatrixCursor {
+            if (selection?.contains("NOTE=?") == true) {
+                return MatrixCursor(arrayOf(ContactsContract.Data.RAW_CONTACT_ID))
+            }
             val wanted = requestedIds(selection) ?: rawIds.keys.toList()
             val cursor = MatrixCursor(
                 arrayOf(
@@ -116,6 +122,7 @@ class CreateEngineBatchTest {
                 20, 1, 50, false, false,
             )
             fun intValue(key: String): Int = (result[key] as Number).toInt()
+            println("BATCH_RESULT=$result opSizes=${operationSizes.size} nextContact=$nextContactIndex rawRows=${rawIds.size}")
 
             assertEquals(10000, intValue("created"))
             assertEquals(10000, intValue("verified"))
