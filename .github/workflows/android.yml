@@ -151,53 +151,123 @@ jobs:
             build/app/outputs/flutter-apk/app-release.apk.sha256
           retention-days: 30
 
-      - name: Contacts Provider baseline and tuned benchmarks (Android ATD API 30)
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          arch: x86_64
-          target: aosp_atd
-          cores: 2
-          ram-size: 2048M
-          emulator-boot-timeout: 1200
-          disable-linux-hw-accel: auto
-          disable-animations: true
-          script: |
-            set -o pipefail
-            export ANDROID_EMULATOR_MODEL="$(adb shell getprop ro.product.model | tr -d '\r')"
-            export ANDROID_API_LEVEL="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
-            echo "Provider benchmark device: $ANDROID_EMULATOR_MODEL, API $ANDROID_API_LEVEL"
+      - name: Prepare Android Provider benchmark emulator (API 30)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          emulator="$ANDROID_HOME/emulator/emulator"
+          if [ ! -x "$sdkmanager" ]; then sdkmanager="$(command -v sdkmanager)"; fi
+          if [ ! -x "$avdmanager" ]; then avdmanager="$(command -v avdmanager)"; fi
+          set +o pipefail
+          yes | "$sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$sdkmanager" --install \
+            'platform-tools' \
+            'platforms;android-30' \
+            'system-images;android-30;google_apis;x86_64' \
+            'emulator'
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_EMULATOR_BIN=$emulator" >> "$GITHUB_ENV"
+          echo no | "$avdmanager" create avd --force -n xart-provider-ci \
+            -k 'system-images;android-30;google_apis;x86_64'
+          python3 - "$RUNNER_TEMP/android-avd/xart-provider-ci.avd/config.ini" <<'PY'
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          entries = dict(line.split('=', 1) for line in path.read_text().splitlines() if '=' in line)
+          entries.update({
+              'hw.cpu.ncore': '2',
+              'hw.ramSize': '4096',
+              'hw.heapSize': '512',
+              'hw.gpu.enabled': 'yes',
+              'hw.gpu.mode': 'swiftshader_indirect',
+              'disk.dataPartition.size': '4G',
+          })
+          path.write_text(''.join(f'{key}={value}\n' for key, value in entries.items()))
+          PY
+          {
+            echo '### Emulator host preflight'
+            free -h
+            df -h "$RUNNER_TEMP"
+            ls -l /dev/kvm || true
+            "$emulator" -version
+            cat "$RUNNER_TEMP/android-avd/xart-provider-ci.avd/config.ini"
+          } | tee "$RUNNER_TEMP/provider-emulator-preflight.txt"
 
-            baseline="$RUNNER_TEMP/xart-contacts-4.1.0"
-            cd "$baseline"
-            flutter build apk --debug
-            adb install -r build/app/outputs/flutter-apk/app-debug.apk
-            adb shell pm grant com.xart.contacts android.permission.READ_CONTACTS
-            adb shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
-            set +e
-            flutter test integration_test/provider_baseline_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-baseline.log"
-            baseline_status=${PIPESTATUS[0]}
-            set -e
-            grep 'CONTACT_BENCHMARK_BASELINE ' "$RUNNER_TEMP/contact-provider-baseline.log" | while IFS= read -r line; do
-              echo "$line" >> "$GITHUB_STEP_SUMMARY"
-              echo "::notice title=4.1.0 provider baseline::$line"
-            done
-            if [ "$baseline_status" -ne 0 ]; then exit "$baseline_status"; fi
+      - name: Contacts Provider baseline and tuned benchmarks (Android API 30)
+        shell: bash
+        run: |
+          set -euo pipefail
+          emulator_log="$RUNNER_TEMP/provider-emulator.log"
+          "$ANDROID_EMULATOR_BIN" -avd xart-provider-ci -port 5554 \
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio \
+            -no-boot-anim -no-metrics -accel auto -verbose >"$emulator_log" 2>&1 &
+          emulator_pid=$!
+          trap 'adb -s emulator-5554 logcat -d -t 1000 > "$RUNNER_TEMP/provider-emulator-logcat.txt" 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
 
-            cd "$GITHUB_WORKSPACE"
-            flutter build apk --debug
-            adb install -r build/app/outputs/flutter-apk/app-debug.apk
-            adb shell pm grant com.xart.contacts android.permission.READ_CONTACTS
-            adb shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
-            set +e
-            flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log"
-            test_status=${PIPESTATUS[0]}
-            set -e
-            grep -E 'CONTACT_(BENCHMARK|BATCH_TUNING(_SELECTED)?) ' "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
-              echo "$line" >> "$GITHUB_STEP_SUMMARY"
-              echo "::notice title=Android Contacts Provider benchmark::$line"
-            done
-            exit "$test_status"
+          booted=false
+          for attempt in $(seq 1 180); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo 'Emulator process exited before boot completed.'
+              tail -n 300 "$emulator_log" || true
+              exit 1
+            fi
+            boot_state="$(timeout 12 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [ "$boot_state" = 1 ]; then booted=true; break; fi
+            if (( attempt % 12 == 0 )); then
+              echo "Waiting for emulator boot: ${attempt}/180 (${boot_state:-no adb response})"
+            fi
+            sleep 5
+          done
+          if [ "$booted" != true ]; then
+            echo 'Timed out waiting 15 minutes for Android API 30 emulator boot.'
+            adb devices -l || true
+            timeout 15 adb -s emulator-5554 shell getprop || true
+            tail -n 500 "$emulator_log" || true
+            exit 1
+          fi
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell settings put global window_animation_scale 0.0
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0.0
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0.0
+          export ANDROID_EMULATOR_MODEL="$(adb -s emulator-5554 shell getprop ro.product.model | tr -d '\r')"
+          export ANDROID_API_LEVEL="$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')"
+          echo "Provider benchmark device: $ANDROID_EMULATOR_MODEL, API $ANDROID_API_LEVEL"
+
+          baseline="$RUNNER_TEMP/xart-contacts-4.1.0"
+          cd "$baseline"
+          flutter build apk --debug
+          adb -s emulator-5554 install -r build/app/outputs/flutter-apk/app-debug.apk
+          adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.READ_CONTACTS
+          adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
+          set +e
+          flutter test integration_test/provider_baseline_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-baseline.log"
+          baseline_status=${PIPESTATUS[0]}
+          set -e
+          grep 'CONTACT_BENCHMARK_BASELINE ' "$RUNNER_TEMP/contact-provider-baseline.log" | while IFS= read -r line; do
+            echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=4.1.0 provider baseline::$line"
+          done
+          if [ "$baseline_status" -ne 0 ]; then exit "$baseline_status"; fi
+
+          cd "$GITHUB_WORKSPACE"
+          flutter build apk --debug
+          adb -s emulator-5554 install -r build/app/outputs/flutter-apk/app-debug.apk
+          adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.READ_CONTACTS
+          adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
+          set +e
+          flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log"
+          test_status=${PIPESTATUS[0]}
+          set -e
+          grep -E 'CONTACT_(BENCHMARK|BATCH_TUNING(_SELECTED)?) ' "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
+            echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Android Contacts Provider benchmark::$line"
+          done
+          exit "$test_status"
 
       - name: Capture emulator diagnostics
         if: always()
@@ -216,8 +286,18 @@ jobs:
             ls -l /dev/kvm 2>&1 || true
             echo '### Boot properties'
             adb -s emulator-5554 shell getprop 2>&1 | grep -E 'sys.boot_completed|ro.product.model|ro.build.version.sdk' || true
+            echo '### Emulator preflight'
+            cat "$RUNNER_TEMP/provider-emulator-preflight.txt" 2>&1 || true
+            echo '### Emulator log tail'
+            tail -n 120 "$RUNNER_TEMP/provider-emulator.log" 2>&1 || true
+            echo '### Emulator logcat tail'
+            tail -n 200 "$RUNNER_TEMP/provider-emulator-logcat.txt" 2>&1 || true
           } | tee "$diagnostics"
           cat "$diagnostics" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/provider-emulator.log" ]; then
+            excerpt="$(tail -n 30 "$RUNNER_TEMP/provider-emulator.log" | tr '\n' ' ' | cut -c1-2500)"
+            echo "::notice title=Emulator log tail::$excerpt"
+          fi
 
       - name: Upload provider benchmark diagnostics
         if: always()
@@ -228,5 +308,8 @@ jobs:
             ${{ runner.temp }}/contact-provider-baseline.log
             ${{ runner.temp }}/contact-provider-benchmark.log
             ${{ runner.temp }}/provider-emulator-diagnostics.txt
+            ${{ runner.temp }}/provider-emulator-preflight.txt
+            ${{ runner.temp }}/provider-emulator.log
+            ${{ runner.temp }}/provider-emulator-logcat.txt
           if-no-files-found: ignore
           retention-days: 30
