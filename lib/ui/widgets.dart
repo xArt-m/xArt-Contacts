@@ -39,17 +39,14 @@ class ChipX extends StatelessWidget {
       );
 }
 
-class CountUp extends StatelessWidget {
-  final int value;
+/// A deliberate non-animated count display: every value is shown exactly as received.
+class ExactCount extends StatelessWidget {
+  final String value;
   final TextStyle? style;
-  const CountUp(this.value, {super.key, this.style});
+  const ExactCount(this.value, {super.key, this.style});
+
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: value.toDouble()),
-        duration: const Duration(milliseconds: 500),
-        curve: Curves.easeOutCubic,
-        builder: (context, v, _) => Text('${v.round()}', style: style),
-      );
+  Widget build(BuildContext context) => Text(value, style: style);
 }
 
 class StatTile extends StatelessWidget {
@@ -65,7 +62,7 @@ class StatTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
         radius: 18,
         child: Column(children: [
-          CountUp(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: c)),
+          ExactCount('$value', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: c)),
           const SizedBox(height: 3),
           Text(label, style: const TextStyle(fontSize: 11.5, color: C.text2), maxLines: 1, overflow: TextOverflow.ellipsis),
         ]),

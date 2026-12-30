@@ -23,25 +23,42 @@ class Bridge {
 
   static Future<bool> permissions() async => await _ch.invokeMethod<bool>('requestPermissions') ?? false;
 
-  static Future<OpResult> create({required String phone, required String name, required int count, required String batchId, bool allowDuplicates = false}) async {
-    final r = await _ch.invokeMapMethod<String, dynamic>('createContacts', {'startPhone': phone, 'baseName': name, 'count': count, 'batchId': batchId, 'allowDuplicates': allowDuplicates});
+  static Future<OpResult> create({required String phone, required String name, required int count, required String batchId, bool allowDuplicates = false, int batchSize = 200, List<Map<String, Object?>> historicalRanges = const []}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('createContacts', {'startPhone': phone, 'baseName': name, 'count': count, 'batchId': batchId, 'allowDuplicates': allowDuplicates, 'historicalRanges': historicalRanges, 'batchSize': batchSize});
     return OpResult(r ?? <String, dynamic>{});
   }
 
+  static Future<OpResult> createList({required List<Map<String, Object?>> contacts, required String batchId, bool allowDuplicates = false, int batchSize = 200, List<Map<String, Object?>> historicalRanges = const []}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('createContactList', {'contacts': contacts, 'batchId': batchId, 'allowDuplicates': allowDuplicates, 'historicalRanges': historicalRanges, 'batchSize': batchSize});
+    return OpResult(r ?? <String, dynamic>{});
+  }
+
+  static Future<({int duplicates, int previouslyCreated, int alreadyOnDevice, int previouslyDeleted, List<String> samples})> previewCreateList(List<Map<String, Object?>> contacts, {List<Map<String, Object?>> historicalRanges = const []}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('previewCreateList', {'contacts': contacts, 'historicalRanges': historicalRanges});
+    final samples = (r?['samples'] as List?)?.map((e) => '$e').toList() ?? <String>[];
+    return (duplicates: (r?['duplicates'] as num?)?.toInt() ?? 0, previouslyCreated: (r?['previouslyCreated'] as num?)?.toInt() ?? 0, alreadyOnDevice: (r?['alreadyOnDevice'] as num?)?.toInt() ?? 0, previouslyDeleted: (r?['previouslyCreatedAndDeleted'] as num?)?.toInt() ?? 0, samples: samples);
+  }
+
+  static Future<({String name, String content})?> pickContactFile() async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('pickContactFile');
+    if (r == null) return null;
+    return (name: '${r['name'] ?? ''}', content: '${r['content'] ?? ''}');
+  }
+
   /// How many of the numbers start..start+count-1 already exist on the device (+ up to 5 samples).
-  static Future<({int duplicates, List<String> samples})> previewCreate(String phone, int count) async {
-    final r = await _ch.invokeMapMethod<String, dynamic>('previewCreate', {'startPhone': phone, 'count': count});
+  static Future<({int duplicates, int previouslyCreated, int alreadyOnDevice, int previouslyDeleted, List<String> samples})> previewCreate(String phone, int count, {List<Map<String, Object?>> historicalRanges = const []}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('previewCreate', {'startPhone': phone, 'count': count, 'historicalRanges': historicalRanges});
     final s = (r?['samples'] as List?)?.map((e) => '$e').toList() ?? <String>[];
-    return (duplicates: (r?['duplicates'] as num?)?.toInt() ?? 0, samples: s);
+    return (duplicates: (r?['duplicates'] as num?)?.toInt() ?? 0, previouslyCreated: (r?['previouslyCreated'] as num?)?.toInt() ?? 0, alreadyOnDevice: (r?['alreadyOnDevice'] as num?)?.toInt() ?? 0, previouslyDeleted: (r?['previouslyCreatedAndDeleted'] as num?)?.toInt() ?? 0, samples: s);
   }
 
   /// Numbers created by this app that are still on the device.
-  static Future<({int total, List<({String number, String name})> items})> listCreated() async {
-    final r = await _ch.invokeMapMethod<String, dynamic>('listCreated');
+  static Future<({int total, List<({int dataId, int rawId, String number, String name})> items})> listCreated({int offset = 0, int limit = 1000}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('listCreated', {'offset': offset, 'limit': limit});
     final raw = (r?['items'] as List?) ?? const [];
-    final items = <({String number, String name})>[];
+    final items = <({int dataId, int rawId, String number, String name})>[];
     for (final e in raw) {
-      if (e is Map) items.add((number: '${e['n'] ?? ''}', name: '${e['d'] ?? ''}'));
+      if (e is Map) items.add((dataId: (e['id'] as num?)?.toInt() ?? 0, rawId: (e['rawId'] as num?)?.toInt() ?? 0, number: '${e['n'] ?? ''}', name: '${e['d'] ?? ''}'));
     }
     return (total: (r?['total'] as num?)?.toInt() ?? items.length, items: items);
   }
@@ -53,6 +70,8 @@ class Bridge {
   }
 
   static Future<void> stop() async => _ch.invokeMethod<bool>('stopCreation');
+  static Future<void> pause() async => _ch.invokeMethod<bool>('pauseCreation');
+  static Future<void> resume() async => _ch.invokeMethod<bool>('resumeCreation');
 
   static Future<int> countCreated() async {
     final r = await _ch.invokeMapMethod<String, dynamic>('countCreated');
@@ -60,6 +79,26 @@ class Bridge {
   }
 
   static Future<OpResult> deleteCreated() async => OpResult(await _ch.invokeMapMethod<String, dynamic>('deleteCreated') ?? <String, dynamic>{});
+
+  static Future<({int total, List<({String phone, String status, int createdAt, int? deletedAt})> items})> listPhoneHistory({int offset = 0, int limit = 500, String filter = 'all'}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('listPhoneHistory', {'offset': offset, 'limit': limit, 'filter': filter});
+    final raw = (r?['items'] as List?) ?? const [];
+    final items = <({String phone, String status, int createdAt, int? deletedAt})>[];
+    for (final item in raw) {
+      if (item is Map) {
+        items.add((
+          phone: '${item['phone'] ?? ''}', status: '${item['status'] ?? ''}',
+          createdAt: (item['createdAt'] as num?)?.toInt() ?? 0,
+          deletedAt: (item['deletedAt'] as num?)?.toInt(),
+        ));
+      }
+    }
+    return (total: (r?['total'] as num?)?.toInt() ?? items.length, items: items);
+  }
+
+  static Future<OpResult> deletePhoneRows(List<int> dataIds) async => OpResult(
+        await _ch.invokeMapMethod<String, dynamic>('deleteSelectedPhoneRows', {'dataIds': dataIds}) ?? <String, dynamic>{},
+      );
 
   static Future<int> previewRange(String phone, int count) async {
     final r = await _ch.invokeMapMethod<String, dynamic>('previewRange', {'startPhone': phone, 'count': count});

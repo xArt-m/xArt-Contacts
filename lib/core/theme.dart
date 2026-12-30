@@ -1,24 +1,25 @@
-import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
-// ====================================================================== themes
+// ====================================================================== design system
 class AppTheme {
   final String id, name;
   final Color bg, bg2, a1, a2, a3, onAccent;
-  const AppTheme(this.id, this.name, this.bg, this.bg2, this.a1, this.a2, this.a3, {this.onAccent = Colors.white});
+  const AppTheme(this.id, this.name, this.bg, this.bg2, this.a1, this.a2, this.a3, {this.onAccent = Colors.black});
 }
 
+/// Preserve the existing theme picker, but keep every option within the brand's
+/// strict black, white, and neutral-gray palette.
 class ThemeCfg {
   static final ValueNotifier<int> index = ValueNotifier<int>(0);
   static const List<AppTheme> all = [
-    AppTheme('midnight', 'Midnight', Color(0xFF04060C), Color(0xFF0B1220), Color(0xFF168CFF), Color(0xFF55DFFF), Color(0xFF866BFF)),
-    AppTheme('mono', 'Mono', Color(0xFF000000), Color(0xFF0E0E10), Color(0xFFD9D9DE), Color(0xFFFFFFFF), Color(0xFF8E8E93), onAccent: Color(0xFF000000)),
-    AppTheme('emerald', 'Emerald', Color(0xFF03090A), Color(0xFF0A1714), Color(0xFF14B87A), Color(0xFF7CF2C4), Color(0xFF2DD4BF)),
-    AppTheme('sunset', 'Sunset', Color(0xFF0B0507), Color(0xFF1A0E10), Color(0xFFFF7A45), Color(0xFFFFC857), Color(0xFFFF4D8D)),
-    AppTheme('violet', 'Violet', Color(0xFF07040E), Color(0xFF130C22), Color(0xFF8B5CF6), Color(0xFFC4B5FD), Color(0xFFEC4899)),
-    AppTheme('ocean', 'Ocean', Color(0xFF02080C), Color(0xFF08161D), Color(0xFF06B6D4), Color(0xFF67E8F9), Color(0xFF3B82F6)),
-    AppTheme('rose', 'Rose', Color(0xFF0C0407), Color(0xFF1B0C12), Color(0xFFF43F5E), Color(0xFFFDA4AF), Color(0xFFF59E0B)),
+    AppTheme('onyx', 'Onyx', Color(0xFF030303), Color(0xFF101010), Color(0xFFB8B8B8), Color(0xFFF7F7F7), Color(0xFF777777)),
+    AppTheme('mono', 'Mono', Color(0xFF000000), Color(0xFF0E0E0E), Color(0xFFD0D0D0), Color(0xFFFFFFFF), Color(0xFF888888)),
+    AppTheme('graphite', 'Graphite', Color(0xFF050505), Color(0xFF151515), Color(0xFFA8A8A8), Color(0xFFEAEAEA), Color(0xFF6F6F6F)),
+    AppTheme('silver', 'Silver', Color(0xFF080808), Color(0xFF191919), Color(0xFFC2C2C2), Color(0xFFF2F2F2), Color(0xFF8A8A8A)),
+    AppTheme('slate', 'Slate', Color(0xFF020202), Color(0xFF0C0C0C), Color(0xFF9C9C9C), Color(0xFFE2E2E2), Color(0xFF666666)),
+    AppTheme('ash', 'Ash', Color(0xFF070707), Color(0xFF171717), Color(0xFFB0B0B0), Color(0xFFFFFFFF), Color(0xFF808080)),
+    AppTheme('carbon', 'Carbon', Color(0xFF010101), Color(0xFF121212), Color(0xFFAAAAAA), Color(0xFFF0F0F0), Color(0xFF707070)),
   ];
   static AppTheme get cur => all[index.value.clamp(0, all.length - 1)];
 }
@@ -31,10 +32,11 @@ class C {
   static Color get purple => ThemeCfg.cur.a3;
   static Color get onAccent => ThemeCfg.cur.onAccent;
   static const text = Color(0xFFFFFFFF);
-  static const text2 = Color(0xFFA7B2C5);
-  static const ok = Color(0xFF35D49A);
-  static const err = Color(0xFFFF647C);
-  static const warn = Color(0xFFFFB84D);
+  static const text2 = Color(0xFFB5B5B5);
+  // Use value, icon, and copy together to convey status without chromatic color.
+  static const ok = Color(0xFFF2F2F2);
+  static const err = Color(0xFF9A9A9A);
+  static const warn = Color(0xFFC8C8C8);
 }
 
 extension Alpha on Color {
@@ -43,11 +45,11 @@ extension Alpha on Color {
 
 /// Glass tuning. `level` = TRANSPARENCY from 0 (solid frosted) to 1 (fully clear, only the light rim stays).
 class GlassCfg {
-  static final ValueNotifier<double> level = ValueNotifier<double>(0.5);
+  static final ValueNotifier<double> level = ValueNotifier<double>(0.35);
   static final ValueNotifier<bool> lite = ValueNotifier<bool>(false);
   static double get t => level.value.clamp(0.0, 1.0);
   static double get surface => 1 - t;
-  static double get blur => 6 + 22 * surface;
+  static double get blur => 4 + 10 * surface;
 }
 
 ThemeData buildTheme() {
@@ -77,76 +79,23 @@ ThemeData buildTheme() {
 }
 
 // ====================================================================== background
-/// Cheap animated background: orbs are cached layers that are only TRANSLATED (no repaint per frame).
-class AuroraBackground extends StatefulWidget {
+/// Static monochrome canvas. The intro animation is isolated to the splash;
+/// the working screens avoid an always-running background ticker.
+class AuroraBackground extends StatelessWidget {
   const AuroraBackground({super.key});
-  @override
-  State<AuroraBackground> createState() => _AuroraBackgroundState();
-}
-
-class _AuroraBackgroundState extends State<AuroraBackground> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 28))..repeat();
 
   @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  Widget _orb(double s, Color c) => RepaintBoundary(
-        child: Container(width: s, height: s, decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [c, c.o(0)]))),
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
-    final o1 = _orb(420, C.blue.o(0.30));
-    final o2 = _orb(420, C.purple.o(0.20));
-    final o3 = _orb(380, C.cyan.o(0.16));
-    return RepaintBoundary(
-      child: Stack(children: [
-        Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.lerp(C.bg, C.blue, 0.05)!, C.bg, C.bg])))),
-        ValueListenableBuilder<bool>(
-          valueListenable: GlassCfg.lite,
-          builder: (context, lite, _) {
-            if (lite) {
-              return Stack(children: [
-                Positioned(top: -170, right: -120, child: o1),
-                Positioned(top: size.height * 0.4, left: -200, child: o2),
-              ]);
-            }
-            return AnimatedBuilder(
-              animation: _c,
-              builder: (context, _) {
-                final a = _c.value * math.pi * 2;
-                return Stack(children: [
-                  Positioned(top: -170, right: -120, child: Transform.translate(offset: Offset(34 * math.cos(a), 40 * math.sin(a)), child: o1)),
-                  Positioned(top: size.height * 0.4, left: -200, child: Transform.translate(offset: Offset(40 * math.sin(a), 44 * math.cos(a)), child: o2)),
-                  Positioned(bottom: 40, right: -160, child: Transform.translate(offset: Offset(46 * math.cos(a + 2), 36 * math.sin(a + 1)), child: o3)),
-                ]);
-              },
-            );
-          },
+  Widget build(BuildContext context) => const DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(0.72, -0.92),
+            radius: 1.45,
+            colors: [Color(0xFF1B1B1B), Color(0xFF090909), Color(0xFF000000)],
+            stops: [0, 0.48, 1],
+          ),
         ),
-        const Positioned.fill(child: RepaintBoundary(child: CustomPaint(painter: _BeamPainter()))),
-      ]),
-    );
-  }
-}
-
-class _BeamPainter extends CustomPainter {
-  const _BeamPainter();
-  @override
-  void paint(Canvas canvas, Size s) {
-    final p = Path()
-      ..moveTo(s.width * 0.20, s.height * 1.02)
-      ..cubicTo(s.width * 0.55, s.height * 0.86, s.width * 0.75, s.height * 0.70, s.width * 1.05, s.height * 0.56);
-    canvas.drawPath(p, Paint()..style = PaintingStyle.stroke..strokeWidth = 30..color = C.blue.o(0.16)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 26));
-    canvas.drawPath(p, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = C.cyan.o(0.45));
-  }
-
-  @override
-  bool shouldRepaint(covariant _BeamPainter old) => true;
+        child: SizedBox.expand(),
+      );
 }
 
 // ====================================================================== glass
@@ -154,33 +103,26 @@ class GlassRimPainter extends CustomPainter {
   final double radius;
   final Color accent;
   final double strength;
-  const GlassRimPainter(this.radius, {this.accent = const Color(0xFF55DFFF), this.strength = 1});
+  const GlassRimPainter(this.radius, {this.accent = const Color(0xFFB8B8B8), this.strength = 1});
 
   @override
   void paint(Canvas canvas, Size s) {
     if (s.isEmpty) return;
     final rect = Offset.zero & s;
     final rr = RRect.fromRectAndRadius(rect, Radius.circular(radius));
-    canvas.save();
-    canvas.clipRRect(rr);
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, s.width, s.height * 0.5),
-      Paint()..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white.o(0.13 * strength), Colors.white.o(0)]).createShader(Rect.fromLTWH(0, 0, s.width, s.height * 0.5)),
-    );
     canvas.drawRRect(
-      rr.deflate(1.5),
+      rr.deflate(0.7),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 6
-        ..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.o(0.14 * strength), Colors.white.o(0), accent.o(0.12 * strength)], stops: const [0, 0.55, 1]).createShader(rect),
+        ..strokeWidth = 1
+        ..color = Colors.white.o(0.11 * strength),
     );
-    canvas.restore();
     canvas.drawRRect(
-      rr.deflate(0.65),
+      rr.deflate(2),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.o(0.8 * strength), Colors.white.o(0.12), Colors.white.o(0.06), accent.o(0.5 * strength)], stops: const [0, 0.38, 0.66, 1]).createShader(rect),
+        ..strokeWidth = 0.6
+        ..color = accent.o(0.08 * strength),
     );
   }
 
@@ -195,7 +137,7 @@ class Glass extends StatelessWidget {
   final double radius;
   final Color? tint;
   final VoidCallback? onTap;
-  const Glass({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.radius = 22, this.tint, this.onTap});
+  const Glass({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.radius = 18, this.tint, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -209,11 +151,8 @@ class Glass extends StatelessWidget {
             padding: padding,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(radius),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: tint == null ? [Colors.white.o(0.015 + 0.09 * s), Color.lerp(C.bg2, Colors.black, 0.2)!.o(0.03 + 0.90 * s)] : [tint!.o(0.05 + 0.15 * s), Color.lerp(C.bg2, Colors.black, 0.2)!.o(0.03 + 0.80 * s)],
-              ),
+              color: Color.lerp(C.bg2, Colors.black, 0.3)!.o(0.05 + 0.9 * s),
+              border: Border.all(color: Colors.white.o(0.04 + 0.08 * s)),
             ),
             child: child,
           ),
@@ -229,7 +168,7 @@ class GlassLite extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double radius;
   final Color? border;
-  const GlassLite({super.key, required this.child, this.padding = const EdgeInsets.all(12), this.radius = 18, this.border});
+  const GlassLite({super.key, required this.child, this.padding = const EdgeInsets.all(12), this.radius = 16, this.border});
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<double>(
         valueListenable: GlassCfg.level,
@@ -241,7 +180,8 @@ class GlassLite extends StatelessWidget {
               padding: padding,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(radius),
-                gradient: LinearGradient(colors: [Colors.white.o(0.012 + 0.07 * s), Color.lerp(C.bg2, Colors.black, 0.2)!.o(0.03 + 0.85 * s)]),
+                color: Color.lerp(C.bg2, Colors.black, 0.32)!.o(0.05 + 0.88 * s),
+                border: Border.all(color: Colors.white.o(0.04 + 0.07 * s)),
               ),
               child: child,
             ),
@@ -256,30 +196,32 @@ class FrostBox extends StatelessWidget {
   final double radius;
   final Color? accent;
   final EdgeInsetsGeometry padding;
-  const FrostBox({super.key, required this.child, this.radius = 28, this.accent, this.padding = EdgeInsets.zero});
+  const FrostBox({super.key, required this.child, this.radius = 24, this.accent, this.padding = EdgeInsets.zero});
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<double>(
         valueListenable: GlassCfg.level,
-        builder: (context, _, __) {
-          final s = GlassCfg.surface;
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(radius),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur),
-              child: CustomPaint(
-                foregroundPainter: GlassRimPainter(radius, accent: accent ?? C.cyan),
-                child: Container(
-                  padding: padding,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(radius),
-                    gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.o(0.03 + 0.10 * s), Color.lerp(C.bg, Colors.black, 0.3)!.o(0.10 + 0.80 * s)]),
-                  ),
-                  child: child,
+        builder: (context, _, __) => ValueListenableBuilder<bool>(
+          valueListenable: GlassCfg.lite,
+          builder: (context, lite, ___) {
+            final s = GlassCfg.surface;
+            final surface = CustomPaint(
+              foregroundPainter: GlassRimPainter(radius, accent: accent ?? C.cyan),
+              child: Container(
+                padding: padding,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  color: Color.lerp(C.bg2, Colors.black, 0.28)!.o(0.08 + 0.86 * s),
+                  border: Border.all(color: Colors.white.o(0.06 + 0.08 * s)),
                 ),
+                child: child,
               ),
-            ),
-          );
-        },
+            );
+            return ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: lite ? surface : BackdropFilter(filter: ImageFilter.blur(sigmaX: GlassCfg.blur, sigmaY: GlassCfg.blur), child: surface),
+            );
+          },
+        ),
       );
 }
 
@@ -422,7 +364,7 @@ class BrandMark extends StatelessWidget {
   Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
         ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.asset('assets/icon/logo.png', width: 34, height: 34)),
         const SizedBox(width: 8),
-        const Text('Art Contacts', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const Text('X.Art Contacts', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
       ]);
 }
 
@@ -441,12 +383,21 @@ class PageScaffold extends StatelessWidget {
       cacheExtent: 600,
       padding: EdgeInsets.fromLTRB(18, MediaQuery.of(context).padding.top + 52, 18, 140),
       children: [
-        SizedBox(height: 40, child: Row(children: [const BrandMark(), const Spacer(), if (action != null) action!])),
-        const SizedBox(height: 14),
-        Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-        if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 12.5))),
-        const SizedBox(height: 14),
-        for (var i = 0; i < children.length; i++) FadeSlideIn(key: ValueKey('ps$i'), delay: Duration(milliseconds: 40 * (i > 6 ? 6 : i)), child: children[i]),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(children: [const BrandMark(), const Spacer(), if (action != null) action!]),
+        ),
+        const SizedBox(height: 20),
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Container(width: 4, height: 40, decoration: BoxDecoration(borderRadius: BorderRadius.circular(4), gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [C.cyan, C.blue]))),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ShaderMask(shaderCallback: (r) => LinearGradient(colors: [Colors.white, C.cyan.o(0.9)]).createShader(r), child: Text(title, style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w900, letterSpacing: -0.4, color: Colors.white))),
+            if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(subtitle!, style: const TextStyle(color: C.text2, fontSize: 12.5))),
+          ])),
+        ]),
+        const SizedBox(height: 18),
+        for (var i = 0; i < children.length; i++) FadeSlideIn(key: ValueKey('ps$i'), delay: Duration(milliseconds: 55 * (i > 7 ? 7 : i)), child: children[i]),
       ],
     );
     if (onRefresh == null) return list;

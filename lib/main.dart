@@ -35,7 +35,7 @@ class _XArtContactsAppState extends State<XArtContactsApp> {
         valueListenable: app.langN,
         builder: (context, lang, _) => MaterialApp(
           key: ValueKey('app-$lang-$themeI'),
-          title: 'xArt Contacts',
+          title: 'X.Art Contacts',
           debugShowCheckedModeBanner: false,
           theme: buildTheme(),
           locale: Locale(lang),

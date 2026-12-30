@@ -22,11 +22,23 @@ class _DeletePageState extends State<DeletePage> {
   @override
   void initState() {
     super.initState();
+    _phone.addListener(_invalidatePreview);
+    _count.addListener(_invalidatePreview);
     app.refreshCount();
+  }
+
+  void _invalidatePreview() {
+    if (preview == null && error == null) return;
+    setState(() {
+      preview = null;
+      error = null;
+    });
   }
 
   @override
   void dispose() {
+    _phone.removeListener(_invalidatePreview);
+    _count.removeListener(_invalidatePreview);
     _phone.dispose();
     _count.dispose();
     super.dispose();
@@ -36,7 +48,11 @@ class _DeletePageState extends State<DeletePage> {
     await app.refreshCount();
     final n = app.deviceCount.value;
     if (!mounted) return;
-    if (n <= 0) {
+    if (n < 0) {
+      setState(() => error = 'perm_denied'.tr);
+      return;
+    }
+    if (n == 0) {
       setState(() => error = 'nothing_to_delete'.tr);
       return;
     }
@@ -65,24 +81,32 @@ class _DeletePageState extends State<DeletePage> {
     if (e != null) return;
     FocusScope.of(context).unfocus();
     setState(() => checking = true);
+    final checkedPhone = _phone.text.trim();
+    final checkedCount = int.parse(_count.text.trim());
     try {
       if (!await Bridge.permissions()) throw 'perm';
-      final c = await Bridge.previewRange(_phone.text.trim(), int.parse(_count.text.trim()));
-      if (mounted) setState(() => preview = c);
-    } catch (_) {
-      if (mounted) setState(() => error = 'perm_denied'.tr);
+      final c = await Bridge.previewRange(checkedPhone, checkedCount);
+      if (mounted && _phone.text.trim() == checkedPhone && int.tryParse(_count.text.trim()) == checkedCount) {
+        setState(() => preview = c);
+      }
+    } catch (e) {
+      if (mounted && _phone.text.trim() == checkedPhone && int.tryParse(_count.text.trim()) == checkedCount) {
+        setState(() => error = e == 'perm' ? 'perm_denied'.tr : '$e');
+      }
     }
     if (mounted) setState(() => checking = false);
   }
 
   Future<void> _deleteRange() async {
     final c = preview ?? 0;
-    if (c <= 0) return;
-    final ok = await confirmDialog(context, 'confirm_delete'.tr, 'confirm_range_body'.trf([c, _phone.text.trim()]), yes: 'delete'.tr, color: C.err);
+    final phone = _phone.text.trim();
+    final count = int.tryParse(_count.text.trim());
+    if (c <= 0 || count == null || !validPhone(phone) || !rangeFits(phone, count)) return;
+    final ok = await confirmDialog(context, 'confirm_delete'.tr, 'confirm_range_body'.trf([c, phone]), yes: 'delete'.tr, color: C.err);
     if (!ok) return;
     app.buzz(true);
     setState(() => preview = null);
-    app.runDelete(phone: _phone.text.trim(), count: int.parse(_count.text.trim()), expected: c);
+    app.runDelete(phone: phone, count: count, expected: c);
   }
 
   @override
@@ -103,7 +127,7 @@ class _DeletePageState extends State<DeletePage> {
                   Icon(Icons.contacts_rounded, color: C.err, size: 28),
                   const SizedBox(width: 12),
                   Expanded(child: Text('on_device'.tr, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
-                  ValueListenableBuilder<int>(valueListenable: app.deviceCount, builder: (context, n, _) => CountUp(n < 0 ? 0 : n, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900))),
+                  ValueListenableBuilder<int>(valueListenable: app.deviceCount, builder: (context, n, _) => ExactCount(n < 0 ? '—' : '$n', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, fontFeatures: [FontFeature.tabularFigures()]))),
                   IconButton(onPressed: busy ? null : app.refreshCount, icon: Icon(Icons.refresh_rounded, color: C.cyan)),
                 ]),
                 const SizedBox(height: 6),
@@ -147,7 +171,7 @@ class _DeletePageState extends State<DeletePage> {
                   tint: C.warn,
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Text('blocked_hint'.tr, style: const TextStyle(height: 1.6, fontSize: 12.5)),
-                    if (o.message.startsWith('blocked')) Padding(padding: const EdgeInsets.only(top: 6), child: Directionality(textDirection: TextDirection.ltr, child: Text(o.message, style: const TextStyle(color: C.text2, fontSize: 11)))),
+                    if (o.message.isNotEmpty && o.message != 'perm') Padding(padding: const EdgeInsets.only(top: 6), child: Directionality(textDirection: TextDirection.ltr, child: Text(o.message, style: const TextStyle(color: C.text2, fontSize: 11)))),
                     const SizedBox(height: 10),
                     GlassButton(label: 'open_settings'.tr, icon: Icons.settings_applications_rounded, color: C.warn, onPressed: Bridge.openAppSettings),
                   ]),

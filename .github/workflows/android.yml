@@ -2,6 +2,14 @@ name: Build xArt Contacts APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*.dart'
+      - 'android/**'
+      - 'pubspec.yaml'
+      - 'assets/**'
+      - '.github/workflows/android.yml'
   push:
     branches: [main]
     paths:
@@ -17,8 +25,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -65,19 +76,157 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Prepare previous-release benchmark baseline
+        shell: bash
+        run: |
+          baseline="$RUNNER_TEMP/xart-contacts-4.1.0"
+          git worktree add --detach "$baseline" 44d3ebd4948a14b0d950b8e85d041d9839518257
+          mkdir -p "$baseline/integration_test" "$baseline/android/gradle/wrapper"
+          cp integration_test/provider_baseline_benchmark_test.dart "$baseline/integration_test/"
+          cp android/gradlew "$baseline/android/gradlew"
+          cp android/local.properties "$baseline/android/local.properties"
+          cp android/gradle/wrapper/gradle-wrapper.jar "$baseline/android/gradle/wrapper/"
+          cp android/gradle/wrapper/gradle-wrapper.properties "$baseline/android/gradle/wrapper/"
+          chmod +x "$baseline/android/gradlew"
+          python3 - "$baseline/pubspec.yaml" <<'PY'
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          content = path.read_text()
+          marker = 'dev_dependencies:\n'
+          if marker not in content:
+              raise SystemExit('Baseline pubspec has no dev_dependencies section')
+          content = content.replace(marker, marker + '  integration_test:\n    sdk: flutter\n', 1)
+          path.write_text(content)
+          PY
+          (cd "$baseline" && flutter pub get)
+
       - name: Analyze
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos --no-fatal-warnings > "$RUNNER_TEMP/flutter-analyze.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/flutter-analyze.log"
+          {
+            echo '### Flutter analyze'
+            echo '```text'
+            cat "$RUNNER_TEMP/flutter-analyze.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            while IFS= read -r line; do [ -z "$line" ] || echo "::error::$line"; done < "$RUNNER_TEMP/flutter-analyze.log"
+          fi
+          exit "$status"
 
       - name: Test
-        continue-on-error: true
         run: flutter test
+
+      - name: Android unit tests
+        run: cd android && ./gradlew testDebugUnitTest
+
+      - name: Contacts Provider baseline and tuned benchmarks (Android ATD API 30)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_atd
+          cores: 4
+          ram-size: 4096M
+          emulator-boot-timeout: 1200
+          disable-linux-hw-accel: false
+          disable-animations: true
+          script: |
+            set -o pipefail
+            export ANDROID_EMULATOR_MODEL="$(adb shell getprop ro.product.model | tr -d '\r')"
+            export ANDROID_API_LEVEL="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+            echo "Provider benchmark device: $ANDROID_EMULATOR_MODEL, API $ANDROID_API_LEVEL"
+
+            baseline="$RUNNER_TEMP/xart-contacts-4.1.0"
+            cd "$baseline"
+            flutter build apk --debug
+            adb install -r build/app/outputs/flutter-apk/app-debug.apk
+            adb shell pm grant com.xart.contacts android.permission.READ_CONTACTS
+            adb shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
+            set +e
+            flutter test integration_test/provider_baseline_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-baseline.log"
+            baseline_status=${PIPESTATUS[0]}
+            set -e
+            grep 'CONTACT_BENCHMARK_BASELINE ' "$RUNNER_TEMP/contact-provider-baseline.log" | while IFS= read -r line; do
+              echo "$line" >> "$GITHUB_STEP_SUMMARY"
+              echo "::notice title=4.1.0 provider baseline::$line"
+            done
+            if [ "$baseline_status" -ne 0 ]; then exit "$baseline_status"; fi
+
+            cd "$GITHUB_WORKSPACE"
+            flutter build apk --debug
+            adb install -r build/app/outputs/flutter-apk/app-debug.apk
+            adb shell pm grant com.xart.contacts android.permission.READ_CONTACTS
+            adb shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
+            set +e
+            flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log"
+            test_status=${PIPESTATUS[0]}
+            set -e
+            grep -E 'CONTACT_(BENCHMARK|BATCH_TUNING(_SELECTED)?) ' "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
+              echo "$line" >> "$GITHUB_STEP_SUMMARY"
+              echo "::notice title=Android Contacts Provider benchmark::$line"
+            done
+            exit "$test_status"
+
+      - name: Capture emulator diagnostics
+        if: always()
+        shell: bash
+        run: |
+          diagnostics="$RUNNER_TEMP/provider-emulator-diagnostics.txt"
+          {
+            echo '## Android emulator diagnostics'
+            echo '### ADB devices'
+            adb devices -l 2>&1 || true
+            echo '### Available AVDs'
+            "$ANDROID_HOME/emulator/emulator" -list-avds 2>&1 || true
+            echo '### Emulator process'
+            ps -ef | grep '[e]mulator' || true
+            echo '### KVM'
+            ls -l /dev/kvm 2>&1 || true
+            echo '### Boot properties'
+            adb -s emulator-5554 shell getprop 2>&1 | grep -E 'sys.boot_completed|ro.product.model|ro.build.version.sdk' || true
+          } | tee "$diagnostics"
+          cat "$diagnostics" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload provider benchmark diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: provider-benchmark-diagnostics
+          path: |
+            ${{ runner.temp }}/contact-provider-baseline.log
+            ${{ runner.temp }}/contact-provider-benchmark.log
+            ${{ runner.temp }}/provider-emulator-diagnostics.txt
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Build release APK
         run: flutter build apk --release
 
+      - name: Report APK integrity
+        shell: bash
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          sha256sum "$apk" | tee "$apk.sha256"
+          digest=$(sha256sum "$apk" | awk '{print $1}')
+          echo "::notice title=Release APK SHA-256::$digest"
+          {
+            echo '## Release APK integrity'
+            echo "Commit: \`$GITHUB_SHA\`"
+            echo "APK: \`$apk\`"
+            echo "SHA-256: \`$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: xart-contacts-v4.1.0
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: xart-contacts-v4.2.0
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/app-release.apk.sha256
           retention-days: 30
