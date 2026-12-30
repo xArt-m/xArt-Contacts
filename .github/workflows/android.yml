@@ -131,10 +131,10 @@ jobs:
           api-level: 30
           arch: x86_64
           target: aosp_atd
-          cores: 4
-          ram-size: 4096M
+          cores: 2
+          ram-size: 2048M
           emulator-boot-timeout: 1200
-          disable-linux-hw-accel: false
+          disable-linux-hw-accel: auto
           disable-animations: true
           script: |
             set -o pipefail
