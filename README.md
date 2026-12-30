@@ -1,7 +1,7 @@
 # xArt Contacts 4.2.0
 
 ساخت و حذف مخاطب به‌صورت آفلاین (بدون مجوز اینترنت)، با Design System یکپارچهٔ Premium Dark و هویت سیاه‌وسفید.
-Package: `com.xart.contacts` — نام: `xArt Contacts` — خروجی Actions: `xart-contacts-v4.2.0`
+Package: `com.xart.contacts` — نام: `X.Art Contacts` — artifact نامزد: `xart-contacts-v4.2.0-candidate`؛ فقط workflow سبز همراه با benchmark موفق، تحویل پذیرفته‌شده محسوب می‌شود.
 
 ## تغییرات 4.2.0
 - **محلی و آفلاین:** ساخت/حذف مستقیماً با Android Contacts Provider انجام می‌شود؛ مجوز اینترنت یا سرویس شاد وجود ندارد. عملیات بومی روی worker thread اجرا می‌شود.
@@ -34,7 +34,7 @@ Package: `com.xart.contacts` — نام: `xArt Contacts` — خروجی Actions:
 `android/.../MainActivity.kt` (موتور بومی) · `lib/core/` (state, bridge, gen, theme, i18n) · `lib/ui/` (capsule, dock, splash) · `lib/pages/` (create, delete, settings) · `tools/make_icon.py`
 
 ## بیلد
-اجرای workflow بیلد در GitHub Actions ← artifact `xart-contacts-v4.2.0`. Secrets امضا (`XART_KEYSTORE_*`) مثل قبل.
+اجرای workflow در GitHub Actions ← artifact نامزد `xart-contacts-v4.2.0-candidate`. این فایل تا زمانی که benchmark Provider در همان اجرا موفق نشده، انتشار تأییدشده نیست. Secrets امضا (`XART_KEYSTORE_*`) مثل قبل.
 
 ## صادقانه
 - CI تست‌های خودکار و بیلد APK را اجرا می‌کند؛ رفتار Providerهای مخاطبین و سرعت واقعی هنوز به مدل گوشی و ROM وابسته است و باید روی دستگاه آزمایش شود.

@@ -125,6 +125,32 @@ jobs:
       - name: Android unit tests
         run: cd android && ./gradlew testDebugUnitTest
 
+      - name: Build release APK candidate
+        run: flutter build apk --release
+
+      - name: Report APK integrity
+        shell: bash
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          sha256sum "$apk" | tee "$apk.sha256"
+          digest=$(sha256sum "$apk" | awk '{print $1}')
+          echo "::notice title=Release APK SHA-256::$digest"
+          {
+            echo '## Release APK integrity'
+            echo "Commit: \`$GITHUB_SHA\`"
+            echo "APK: \`$apk\`"
+            echo "SHA-256: \`$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: xart-contacts-v4.2.0-candidate
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/app-release.apk.sha256
+          retention-days: 30
+
       - name: Contacts Provider baseline and tuned benchmarks (Android ATD API 30)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -203,30 +229,4 @@ jobs:
             ${{ runner.temp }}/contact-provider-benchmark.log
             ${{ runner.temp }}/provider-emulator-diagnostics.txt
           if-no-files-found: ignore
-          retention-days: 30
-
-      - name: Build release APK
-        run: flutter build apk --release
-
-      - name: Report APK integrity
-        shell: bash
-        run: |
-          apk=build/app/outputs/flutter-apk/app-release.apk
-          sha256sum "$apk" | tee "$apk.sha256"
-          digest=$(sha256sum "$apk" | awk '{print $1}')
-          echo "::notice title=Release APK SHA-256::$digest"
-          {
-            echo '## Release APK integrity'
-            echo "Commit: \`$GITHUB_SHA\`"
-            echo "APK: \`$apk\`"
-            echo "SHA-256: \`$digest\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: xart-contacts-v4.2.0
-          path: |
-            build/app/outputs/flutter-apk/app-release.apk
-            build/app/outputs/flutter-apk/app-release.apk.sha256
           retention-days: 30
