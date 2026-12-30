@@ -203,6 +203,7 @@ jobs:
             ldd "$emulator" 2>&1 || true
             cat "$RUNNER_TEMP/android-avd/xart-provider-ci.avd/config.ini"
           } | tee "$RUNNER_TEMP/provider-emulator-preflight.txt"
+          trap - ERR
           set +e
           "$emulator" -version > "$RUNNER_TEMP/provider-emulator-version.txt" 2>&1
           emulator_status=$?
@@ -210,9 +211,11 @@ jobs:
           cat "$RUNNER_TEMP/provider-emulator-version.txt"
           if [ "$emulator_status" -ne 0 ]; then
             detail="$(tr '\n' ' ' < "$RUNNER_TEMP/provider-emulator-version.txt" | cut -c1-2000)"
-            echo "::error title=Emulator binary launch failed::$detail"
+            missing_libs="$(ldd "$emulator" 2>&1 | grep 'not found' | tr '\n' ' ' || true)"
+            echo "::error title=Emulator binary launch failed::$detail; missing libraries: $missing_libs"
             exit "$emulator_status"
           fi
+          trap 'rc=$?; cmd=$BASH_COMMAND; line=$LINENO; echo "::error title=Emulator setup failed::$cmd (line $line, exit $rc)"; echo "::error title=Android SDK paths::ANDROID_HOME=${ANDROID_HOME:-unset}; ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}; sdkmanager=$(command -v sdkmanager || echo missing)"; exit "$rc"' ERR
 
       - name: Contacts Provider baseline and tuned benchmarks (Android API 30)
         shell: bash
