@@ -199,9 +199,20 @@ jobs:
             free -h
             df -h "$RUNNER_TEMP"
             ls -l /dev/kvm || true
-            "$emulator" -version
+            file "$emulator"
+            ldd "$emulator" 2>&1 || true
             cat "$RUNNER_TEMP/android-avd/xart-provider-ci.avd/config.ini"
           } | tee "$RUNNER_TEMP/provider-emulator-preflight.txt"
+          set +e
+          "$emulator" -version > "$RUNNER_TEMP/provider-emulator-version.txt" 2>&1
+          emulator_status=$?
+          set -e
+          cat "$RUNNER_TEMP/provider-emulator-version.txt"
+          if [ "$emulator_status" -ne 0 ]; then
+            detail="$(tr '\n' ' ' < "$RUNNER_TEMP/provider-emulator-version.txt" | cut -c1-2000)"
+            echo "::error title=Emulator binary launch failed::$detail"
+            exit "$emulator_status"
+          fi
 
       - name: Contacts Provider baseline and tuned benchmarks (Android API 30)
         shell: bash
@@ -293,6 +304,7 @@ jobs:
             adb -s emulator-5554 shell getprop 2>&1 | grep -E 'sys.boot_completed|ro.product.model|ro.build.version.sdk' || true
             echo '### Emulator preflight'
             cat "$RUNNER_TEMP/provider-emulator-preflight.txt" 2>&1 || true
+            cat "$RUNNER_TEMP/provider-emulator-version.txt" 2>&1 || true
             echo '### Emulator log tail'
             tail -n 120 "$RUNNER_TEMP/provider-emulator.log" 2>&1 || true
             echo '### Emulator logcat tail'
@@ -314,6 +326,7 @@ jobs:
             ${{ runner.temp }}/contact-provider-benchmark.log
             ${{ runner.temp }}/provider-emulator-diagnostics.txt
             ${{ runner.temp }}/provider-emulator-preflight.txt
+            ${{ runner.temp }}/provider-emulator-version.txt
             ${{ runner.temp }}/provider-emulator.log
             ${{ runner.temp }}/provider-emulator-logcat.txt
           if-no-files-found: ignore
