@@ -130,7 +130,7 @@ jobs:
         with:
           api-level: 30
           arch: x86_64
-          target: google_atd
+          target: aosp_atd
           cores: 4
           ram-size: 4096M
           emulator-boot-timeout: 1200
