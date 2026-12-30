@@ -159,9 +159,13 @@ jobs:
       - name: Prepare Android Provider benchmark emulator (API 30)
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; cmd=$BASH_COMMAND; line=$LINENO; echo "::error title=Emulator setup failed::$cmd (line $line, exit $rc)"; echo "::error title=Android SDK paths::ANDROID_HOME=${ANDROID_HOME:-unset}; ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}; sdkmanager=$(command -v sdkmanager || echo missing)"; exit "$rc"' ERR
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}; ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          command -v sdkmanager
           sdkmanager="$(command -v sdkmanager)"
           avdmanager="$(dirname "$sdkmanager")/avdmanager"
+          test -x "$avdmanager"
           emulator="$ANDROID_HOME/emulator/emulator"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
           mkdir -p "$ANDROID_AVD_HOME"
