@@ -151,23 +151,18 @@ jobs:
             build/app/outputs/flutter-apk/app-release.apk.sha256
           retention-days: 30
 
+      - name: Setup Android API 30 emulator SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-30 system-images;android-30;google_apis;x86_64 emulator
+
       - name: Prepare Android Provider benchmark emulator (API 30)
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          sdkmanager="$(command -v sdkmanager)"
+          avdmanager="$(dirname "$sdkmanager")/avdmanager"
           emulator="$ANDROID_HOME/emulator/emulator"
-          if [ ! -x "$sdkmanager" ]; then sdkmanager="$(command -v sdkmanager)"; fi
-          if [ ! -x "$avdmanager" ]; then avdmanager="$(command -v avdmanager)"; fi
-          set +o pipefail
-          yes | "$sdkmanager" --licenses >/dev/null
-          set -o pipefail
-          "$sdkmanager" --install \
-            'platform-tools' \
-            'platforms;android-30' \
-            'system-images;android-30;google_apis;x86_64' \
-            'emulator'
           export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
