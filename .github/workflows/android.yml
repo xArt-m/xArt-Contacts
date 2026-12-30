@@ -166,7 +166,13 @@ jobs:
           sdkmanager="$(command -v sdkmanager)"
           avdmanager="$(dirname "$sdkmanager")/avdmanager"
           test -x "$avdmanager"
+          "$sdkmanager" --install emulator
           emulator="$ANDROID_HOME/emulator/emulator"
+          if [ ! -x "$emulator" ]; then
+            echo "Expected emulator binary missing at $emulator; matching SDK files:"
+            find "$ANDROID_HOME" -maxdepth 4 -type f -name emulator -print || true
+            exit 127
+          fi
           export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
