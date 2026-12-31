@@ -11,6 +11,14 @@ import 'package:xart_contacts/main.dart' show Shell;
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const minimumVerifiedRate = 50.0;
+  final seed = 700000000000 + (DateTime.now().microsecondsSinceEpoch % 400000000);
+  final tuning = <Map<String, Object?>>[];
+  final ratesByBatch = <int, List<double>>{};
+  final fullReports = <Map<String, Object?>>[];
+  var bestBatchSize = 0;
+  var bestRate = -1.0;
+  var candidateIndex = 0;
+  const candidates = <int>[50, 100, 200, 400];
 
   testWidgets('pause, stop, and restart preserve provider-confirmed progress', (tester) async {
     stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_test_start');
@@ -27,17 +35,12 @@ void main() {
 
     await tester.runAsync(() async {
       expect(await Bridge.permissions(), isTrue);
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_permissions_granted');
-      await Bridge.countCreated(); // Drain the shell's ownership refresh.
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_initial_count_drained');
+      await Bridge.countCreated();
       final phone = (650000000000 + DateTime.now().microsecondsSinceEpoch % 300000000).toString();
       const count = 20;
       final firstRunFuture = app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 2);
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_create_started');
       await _waitForAtLeast(() => createEvents, 1);
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_first_progress_received');
       await app.togglePause();
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_paused');
       await Future<void>.delayed(const Duration(milliseconds: 300));
       final pausedProcessed = app.op.value.processed;
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -45,23 +48,17 @@ void main() {
       expect(app.op.value.processed, pausedProcessed, reason: 'No additional contact may be reported while the native worker is paused.');
 
       await app.togglePause();
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_resumed');
       final eventCountAfterResume = createEvents;
       await _waitForAtLeast(() => createEvents, eventCountAfterResume + 1);
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_second_progress_received');
       await app.stop();
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_stop_requested');
       final firstRun = await firstRunFuture.timeout(const Duration(minutes: 5));
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_stopped_run_completed');
       expect(firstRun, isNotNull);
       expect(firstRun!.stopped, isTrue);
       expect(firstRun.i('pending'), greaterThan(0));
       expect(await Bridge.previewRange(phone, count), firstRun.i('created'));
 
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_restart_started');
       final resumedRun = await app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 2)
           .timeout(const Duration(minutes: 5));
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_restart_completed');
       expect(resumedRun, isNotNull);
       expect(resumedRun!.i('failed'), 0);
       expect(resumedRun.i('unknown'), 0);
@@ -69,10 +66,8 @@ void main() {
       expect(resumedRun.i('created') + resumedRun.i('skipped'), count);
       expect(await Bridge.previewRange(phone, count), count);
 
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_delete_started');
       final deletion = await app.runDelete(phone: phone, count: count, expected: count)
           .timeout(const Duration(minutes: 5));
-      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_delete_completed');
       expect(deletion, isNotNull);
       expect(deletion!.i('deleted'), count);
       expect(deletion.i('failed'), 0);
@@ -82,135 +77,173 @@ void main() {
     });
   }, timeout: const Timeout(Duration(minutes: 30)));
 
-  testWidgets(
-    'Contacts Provider create/delete benchmark, batch tuning, and per-item verified progress',
-    (tester) async {
-      await tester.runAsync(() async {
-        await app.boot();
-      });
-      stdout.writeln('CONTACT_BENCHMARK_STAGE app_booted');
-      await tester.pumpWidget(const MaterialApp(home: Shell()));
-      await tester.pump();
-      final appEventHandler = Bridge.onEvent;
-      await tester.runAsync(() async {
-        final granted = await Bridge.permissions();
-        expect(granted, isTrue, reason: 'The emulator must grant READ_CONTACTS and WRITE_CONTACTS before running the benchmark.');
-        stdout.writeln('CONTACT_BENCHMARK_STAGE permissions_granted');
-        await Bridge.countCreated(); // Drain Shell's initial ownership refresh.
-        stdout.writeln('CONTACT_BENCHMARK_STAGE initial_provider_refresh_drained');
-
-        final seed = 700000000000 + (DateTime.now().microsecondsSinceEpoch % 400000000);
-        final tuning = <Map<String, Object?>>[];
-        final ratesByBatch = <int, List<double>>{};
-        var bestBatchSize = 0;
-        var bestRate = -1.0;
-        var candidateIndex = 0;
-        const candidates = <int>[50, 100, 200, 400];
-
-        // Repeat the sweep in reverse order to reduce warm-up/order bias. Select only batch sizes
-        // that pass provider create + re-query + delete verification in both 500-row trials.
-        for (var round = 0; round < 2; round++) {
-          final roundCandidates = round == 0 ? candidates : candidates.reversed.toList();
-          for (final candidate in roundCandidates) {
-            stdout.writeln('CONTACT_BENCHMARK_STAGE tuning_trial_start round=${round + 1} batch=$candidate');
-            final report = await _runVerifiedCase(
-              appEventHandler: appEventHandler,
-              count: 500,
-              batchSize: candidate,
-              phone: (seed + 500000 + candidateIndex * 10000).toString(),
-            );
-            candidateIndex++;
-            final createStats = report['create'] as Map<String, Object?>;
-            final rate = (createStats['verifiedContactsPerSecondWall'] as num).toDouble();
-            final sample = <String, Object?>{'batchSizeContacts': candidate, 'round': round + 1, ...report};
-            tuning.add(sample);
-            if (report['verified'] == true) ratesByBatch.putIfAbsent(candidate, () => <double>[]).add(rate);
-            stdout.writeln('CONTACT_BATCH_TUNING ${jsonEncode(sample)}');
-          }
-        }
-        for (final candidate in candidates) {
-          final rates = ratesByBatch[candidate];
-          if (rates == null || rates.length != 2) continue;
-          final meanRate = rates.reduce((a, b) => a + b) / rates.length;
-          if (meanRate > bestRate) {
-            bestRate = meanRate;
-            bestBatchSize = candidate;
-          }
-        }
-        expect(bestBatchSize, greaterThan(0), reason: 'At least one batch-size candidate must pass both 500-row provider verification trials.');
-        stdout.writeln('CONTACT_BATCH_TUNING_SELECTED ${jsonEncode({'batchSizeContacts': bestBatchSize, 'meanWallContactsPerSecond': bestRate, 'samples': tuning})}');
-
-        const sizes = <int>[100, 500, 1000, 5000, 10000];
-        final fullReports = <Map<String, Object?>>[];
-        for (var i = 0; i < sizes.length; i++) {
-          final count = sizes[i];
-          stdout.writeln('CONTACT_BENCHMARK_STAGE full_trial_start count=$count batch=${app.batchSize}');
+  testWidgets('Contacts Provider benchmark tuning sweep', (tester) async {
+    final appEventHandler = await _prepareBenchmarkApp(tester);
+    await tester.runAsync(() async {
+      // Repeat in reverse order to reduce warm-up/order bias; every sample is fully provider-verified.
+      for (var round = 0; round < 2; round++) {
+        final roundCandidates = round == 0 ? candidates : candidates.reversed.toList();
+        for (final candidate in roundCandidates) {
+          stdout.writeln('CONTACT_BENCHMARK_STAGE tuning_trial_start round=${round + 1} batch=$candidate');
           final report = await _runVerifiedCase(
             appEventHandler: appEventHandler,
-            count: count,
-            batchSize: app.batchSize,
-            phone: (seed + i * 20000).toString(),
+            count: 500,
+            batchSize: candidate,
+            phone: (seed + 500000 + candidateIndex * 10000).toString(),
           );
-          fullReports.add(report);
-          stdout.writeln('CONTACT_BENCHMARK ${jsonEncode({'testedProductBatchSize': app.batchSize, 'tuningWinner': bestBatchSize, 'result': report})}');
+          candidateIndex++;
+          final createStats = report['create'] as Map<String, Object?>;
+          final rate = (createStats['verifiedContactsPerSecondWall'] as num).toDouble();
+          final sample = <String, Object?>{'batchSizeContacts': candidate, 'round': round + 1, ...report};
+          tuning.add(sample);
+          if (report['verified'] == true) ratesByBatch.putIfAbsent(candidate, () => <double>[]).add(rate);
+          stdout.writeln('CONTACT_BATCH_TUNING ${jsonEncode(sample)}');
         }
+      }
+      for (final candidate in candidates) {
+        final rates = ratesByBatch[candidate];
+        if (rates == null || rates.length != 2) continue;
+        final meanRate = rates.reduce((a, b) => a + b) / rates.length;
+        if (meanRate > bestRate) {
+          bestRate = meanRate;
+          bestBatchSize = candidate;
+        }
+      }
+      expect(bestBatchSize, greaterThan(0), reason: 'At least one batch-size candidate must pass both 500-row provider verification trials.');
+      stdout.writeln('CONTACT_BATCH_TUNING_SELECTED ${jsonEncode({'batchSizeContacts': bestBatchSize, 'meanWallContactsPerSecond': bestRate, 'samples': tuning})}');
+    });
+  }, timeout: Timeout.none);
 
-        // Exercise the app-owned raw-contact deletion path independently of phone-row range deletion.
-        final ownedPhone = (seed + 200000).toString();
-        final ownedCreate = await Bridge.create(
-          phone: ownedPhone,
-          name: 'Owned contact deletion test',
-          count: 1,
-          batchId: 'owned_delete_${DateTime.now().microsecondsSinceEpoch}',
-          batchSize: 1,
+  testWidgets('Contacts Provider benchmark sizes 100, 500, and 1000', (tester) async {
+    final appEventHandler = await _prepareBenchmarkApp(tester);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 3; i++) {
+        await _recordFullTrial(
+          appEventHandler: appEventHandler,
+          count: <int>[100, 500, 1000][i],
+          batchSize: app.batchSize,
+          phone: (seed + i * 20000).toString(),
+          tuningWinner: bestBatchSize,
+          reports: fullReports,
         );
-        expect(ownedCreate.i('created'), 1);
-        expect(await Bridge.previewRange(ownedPhone, 1), 1);
-        final ownedDelete = await Bridge.deleteCreated();
-        expect(ownedDelete.i('deleted'), 1);
-        expect(ownedDelete.i('failed'), 0);
-        expect(ownedDelete.i('unknown'), 0);
-        expect(ownedDelete.i('pending'), 0);
-        expect(await Bridge.previewRange(ownedPhone, 1), 0);
+      }
+    });
+  }, timeout: Timeout.none);
 
-        final deletedHistory = await Bridge.listPhoneHistory(filter: 'deleted', limit: 1);
-        final tunedRowsDeleted = tuning.where((sample) => sample['verified'] == true).fold<int>(0, (sum, sample) {
-          final createStats = sample['create'] as Map<String, Object?>;
-          return sum + ((createStats['providerQueryVerifiedCreated'] as num?)?.toInt() ?? 0);
-        });
-        final fullRowsDeleted = fullReports.fold<int>(0, (sum, report) {
-          final createStats = report['create'] as Map<String, Object?>;
-          return sum + ((createStats['providerQueryVerifiedCreated'] as num?)?.toInt() ?? 0);
-        });
-        expect(deletedHistory.total, greaterThanOrEqualTo(tunedRowsDeleted + fullRowsDeleted + 1));
+  testWidgets('Contacts Provider benchmark size 5000', (tester) async {
+    final appEventHandler = await _prepareBenchmarkApp(tester);
+    await tester.runAsync(() async {
+      await _recordFullTrial(
+        appEventHandler: appEventHandler,
+        count: 5000,
+        batchSize: app.batchSize,
+        phone: (seed + 3 * 20000).toString(),
+        tuningWinner: bestBatchSize,
+        reports: fullReports,
+      );
+    });
+  }, timeout: Timeout.none);
 
-        final fullSummary = fullReports.map((report) {
-          final createStats = report['create'] as Map<String, Object?>;
-          return <String, Object?>{
-            'verified': report['verified'],
-            'requested': createStats['requested'],
-            'providerQueryVerifiedCreated': createStats['providerQueryVerifiedCreated'],
-            'verifiedContactsPerSecondWall': createStats['verifiedContactsPerSecondWall'],
-            'minimumRequiredVerifiedContactsPerSecond': minimumVerifiedRate,
-            'batchSizeContacts': createStats['batchSizeContacts'],
-            'model': createStats['environment'],
-            'error': createStats['error'],
-          };
-        }).toList();
-        expect(fullReports.length, sizes.length);
-        final gateFailures = <String>[];
-        if (fullReports.any((report) => report['verified'] != true)) {
-          gateFailures.add('One or more create/delete provider queries failed.');
-        }
-        if (fullSummary.any((report) => ((report['verifiedContactsPerSecondWall'] as num?)?.toDouble() ?? 0) < minimumVerifiedRate)) {
-          gateFailures.add('One or more sizes fell below $minimumVerifiedRate provider-verified contacts/second.');
-        }
-        expect(gateFailures, isEmpty, reason: 'Release performance/correctness gate failed: $gateFailures; measurements: $fullSummary');
-        Bridge.onEvent = appEventHandler;
+  testWidgets('Contacts Provider benchmark size 10000', (tester) async {
+    final appEventHandler = await _prepareBenchmarkApp(tester);
+    await tester.runAsync(() async {
+      await _recordFullTrial(
+        appEventHandler: appEventHandler,
+        count: 10000,
+        batchSize: app.batchSize,
+        phone: (seed + 4 * 20000).toString(),
+        tuningWinner: bestBatchSize,
+        reports: fullReports,
+      );
+    });
+  }, timeout: Timeout.none);
+
+  testWidgets('Contacts Provider benchmark final ownership, history, and performance verification', (tester) async {
+    await _prepareBenchmarkApp(tester);
+    await tester.runAsync(() async {
+      final ownedPhone = (seed + 200000).toString();
+      final ownedCreate = await Bridge.create(
+        phone: ownedPhone,
+        name: 'Owned contact deletion test',
+        count: 1,
+        batchId: 'owned_delete_${DateTime.now().microsecondsSinceEpoch}',
+        batchSize: 1,
+      );
+      expect(ownedCreate.i('created'), 1);
+      expect(await Bridge.previewRange(ownedPhone, 1), 1);
+      final ownedDelete = await Bridge.deleteCreated();
+      expect(ownedDelete.i('deleted'), 1);
+      expect(ownedDelete.i('failed'), 0);
+      expect(ownedDelete.i('unknown'), 0);
+      expect(ownedDelete.i('pending'), 0);
+      expect(await Bridge.previewRange(ownedPhone, 1), 0);
+
+      final deletedHistory = await Bridge.listPhoneHistory(filter: 'deleted', limit: 1);
+      final tunedRowsDeleted = tuning.where((sample) => sample['verified'] == true).fold<int>(0, (sum, sample) {
+        final createStats = sample['create'] as Map<String, Object?>;
+        return sum + ((createStats['providerQueryVerifiedCreated'] as num?)?.toInt() ?? 0);
       });
-    },
-    timeout: Timeout.none,
+      final fullRowsDeleted = fullReports.fold<int>(0, (sum, report) {
+        final createStats = report['create'] as Map<String, Object?>;
+        return sum + ((createStats['providerQueryVerifiedCreated'] as num?)?.toInt() ?? 0);
+      });
+      expect(deletedHistory.total, greaterThanOrEqualTo(tunedRowsDeleted + fullRowsDeleted + 1));
+
+      final fullSummary = fullReports.map((report) {
+        final createStats = report['create'] as Map<String, Object?>;
+        return <String, Object?>{
+          'verified': report['verified'],
+          'requested': createStats['requested'],
+          'providerQueryVerifiedCreated': createStats['providerQueryVerifiedCreated'],
+          'verifiedContactsPerSecondWall': createStats['verifiedContactsPerSecondWall'],
+          'minimumRequiredVerifiedContactsPerSecond': minimumVerifiedRate,
+          'batchSizeContacts': createStats['batchSizeContacts'],
+          'model': createStats['environment'],
+          'error': createStats['error'],
+        };
+      }).toList();
+      expect(fullReports.length, 5);
+      final gateFailures = <String>[];
+      if (fullReports.any((report) => report['verified'] != true)) {
+        gateFailures.add('One or more create/delete provider queries failed.');
+      }
+      if (fullSummary.any((report) => ((report['verifiedContactsPerSecondWall'] as num?)?.toDouble() ?? 0) < minimumVerifiedRate)) {
+        gateFailures.add('One or more sizes fell below $minimumVerifiedRate provider-verified contacts/second.');
+      }
+      expect(gateFailures, isEmpty, reason: 'Release performance/correctness gate failed: $gateFailures; measurements: $fullSummary');
+    });
+  }, timeout: Timeout.none);
+}
+
+Future<void Function(String event, Map<String, dynamic> data)?> _prepareBenchmarkApp(WidgetTester tester) async {
+  await tester.runAsync(() async => app.boot());
+  await tester.pumpWidget(const MaterialApp(home: Shell()));
+  await tester.pump();
+  final handler = Bridge.onEvent;
+  await tester.runAsync(() async {
+    expect(await Bridge.permissions(), isTrue, reason: 'The emulator must grant READ_CONTACTS and WRITE_CONTACTS.');
+    await Bridge.countCreated(); // Drain Shell's ownership refresh.
+  });
+  return handler;
+}
+
+Future<void> _recordFullTrial({
+  required void Function(String event, Map<String, dynamic> data)? appEventHandler,
+  required int count,
+  required int batchSize,
+  required String phone,
+  required int tuningWinner,
+  required List<Map<String, Object?>> reports,
+}) async {
+  stdout.writeln('CONTACT_BENCHMARK_STAGE full_trial_start count=$count batch=$batchSize');
+  final report = await _runVerifiedCase(
+    appEventHandler: appEventHandler,
+    count: count,
+    batchSize: batchSize,
+    phone: phone,
   );
+  reports.add(report);
+  stdout.writeln('CONTACT_BENCHMARK ${jsonEncode({'testedProductBatchSize': batchSize, 'tuningWinner': tuningWinner, 'result': report})}');
 }
 
 Future<Map<String, Object?>> _runVerifiedCase({
@@ -359,6 +392,7 @@ Future<Map<String, Object?>> _runVerifiedCase({
     'error': deletion.error,
   };
 
+  Bridge.onEvent = appEventHandler;
   return <String, Object?>{
     'verified': creationVerified && deleteVerified,
     'create': createStats,
