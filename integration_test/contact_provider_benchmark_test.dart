@@ -71,13 +71,16 @@ void main() {
       await tester.runAsync(() async {
         await app.boot();
       });
+      print('CONTACT_BENCHMARK_STAGE app_booted');
       await tester.pumpWidget(const MaterialApp(home: Shell()));
       await tester.pump();
       final appEventHandler = Bridge.onEvent;
       await tester.runAsync(() async {
         final granted = await Bridge.permissions();
         expect(granted, isTrue, reason: 'The emulator must grant READ_CONTACTS and WRITE_CONTACTS before running the benchmark.');
+        print('CONTACT_BENCHMARK_STAGE permissions_granted');
         await Bridge.countCreated(); // Drain Shell's initial ownership refresh.
+        print('CONTACT_BENCHMARK_STAGE initial_provider_refresh_drained');
 
         final seed = 700000000000 + (DateTime.now().microsecondsSinceEpoch % 400000000);
         final tuning = <Map<String, Object?>>[];
@@ -92,6 +95,7 @@ void main() {
         for (var round = 0; round < 2; round++) {
           final roundCandidates = round == 0 ? candidates : candidates.reversed.toList();
           for (final candidate in roundCandidates) {
+            print('CONTACT_BENCHMARK_STAGE tuning_trial_start round=${round + 1} batch=$candidate');
             final report = await _runVerifiedCase(
               appEventHandler: appEventHandler,
               count: 500,
@@ -123,6 +127,7 @@ void main() {
         final fullReports = <Map<String, Object?>>[];
         for (var i = 0; i < sizes.length; i++) {
           final count = sizes[i];
+          print('CONTACT_BENCHMARK_STAGE full_trial_start count=$count batch=${app.batchSize}');
           final report = await _runVerifiedCase(
             appEventHandler: appEventHandler,
             count: count,
@@ -206,6 +211,7 @@ Future<Map<String, Object?>> _runVerifiedCase({
   final createStartedAt = DateTime.now().toUtc();
   final createRss = _RssSampler();
   final createWall = Stopwatch()..start();
+  print('CONTACT_BENCHMARK_STAGE create_start count=$count batch=$batchSize');
   final createResult = await app.runCreate(
     phone,
     'Provider benchmark $count',
@@ -214,6 +220,7 @@ Future<Map<String, Object?>> _runVerifiedCase({
   );
   if (createResult == null) throw StateError('Creation did not return a result: ${app.op.value.message}');
   final create = createResult;
+  print('CONTACT_BENCHMARK_STAGE create_return count=$count created=${create.i("created")}');
   await _waitForEvents(() => progress.createEventCount, count);
   final expectedLastPhone = (int.parse(phone) + count - 1).toString().padLeft(phone.length, '0');
   expect(app.op.value.lastOutcome, 'created');
@@ -223,6 +230,7 @@ Future<Map<String, Object?>> _runVerifiedCase({
   final createEndedAt = DateTime.now().toUtc();
   _expectUnitProgress(progress.createProcessedByOne, count, 'Creation processed count');
   final providerVerifiedCreated = await Bridge.previewRange(phone, count);
+  print('CONTACT_BENCHMARK_STAGE create_provider_check count=$count rows=$providerVerifiedCreated');
   final creationVerified = create.i('created') == count &&
       create.i('failed') == 0 &&
       create.i('unknown') == 0 &&
@@ -281,9 +289,11 @@ Future<Map<String, Object?>> _runVerifiedCase({
   final deleteStartedAt = DateTime.now().toUtc();
   final deleteRss = _RssSampler();
   final deleteWall = Stopwatch()..start();
+  print('CONTACT_BENCHMARK_STAGE delete_start count=$providerVerifiedCreated');
   final deleteResult = await app.runDelete(phone: phone, count: count, expected: providerVerifiedCreated);
   if (deleteResult == null) throw StateError('Deletion did not return a result: ${app.op.value.message}');
   final deletion = deleteResult;
+  print('CONTACT_BENCHMARK_STAGE delete_return count=${deletion.i("deleted")}');
   await _waitForEvents(() => progress.deleteEventCount, providerVerifiedCreated);
   if (providerVerifiedCreated > 0) {
     expect(app.op.value.lastOutcome, 'deleted');
