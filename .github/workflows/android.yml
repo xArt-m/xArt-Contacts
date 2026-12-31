@@ -313,6 +313,24 @@ jobs:
             while IFS= read -r line; do
               [ -z "$line" ] || echo "::error title=Provider benchmark stack tail::${line:0:1800}"
             done < <(tail -n 12 "$RUNNER_TEMP/contact-provider-benchmark.log")
+            android_failure_log="$(adb -s emulator-5554 logcat -d -t 2500 2>/dev/null | grep -Ei 'CONTACT_BENCHMARK|AndroidRuntime|FATAL EXCEPTION|flutter|com.xart.contacts|Contacts Provider|ContentResolver|SQLite|ANR' | tail -n 100 || true)"
+            if [ -n "$android_failure_log" ]; then
+              {
+                echo '### Android benchmark failure logcat'
+                echo '```text'
+                printf '%s\n' "$android_failure_log" | tail -n 100
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              while IFS= read -r line; do
+                [ -z "$line" ] || echo "::notice title=Android benchmark logcat::${line:0:1800}"
+              done <<< "$android_failure_log"
+            fi
+            activity_state="$(adb -s emulator-5554 shell dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity|Hist #' | tail -n 15 || true)"
+            if [ -n "$activity_state" ]; then
+              while IFS= read -r line; do
+                [ -z "$line" ] || echo "::notice title=Android benchmark foreground activity::$line"
+              done <<< "$activity_state"
+            fi
           fi
           set -e
           exit "$test_status"

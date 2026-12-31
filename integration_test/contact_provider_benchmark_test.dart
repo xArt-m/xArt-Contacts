@@ -34,6 +34,7 @@ void _stage(String message) {
 }
 
 void main() {
+  _stage('benchmark_test_main_enter');
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const minimumVerifiedRate = 50.0;
   final seed = 700000000000 + (DateTime.now().microsecondsSinceEpoch % 400000000);
