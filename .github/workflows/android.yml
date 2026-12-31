@@ -292,6 +292,18 @@ jobs:
                 [ -z "$line" ] || echo "::notice title=Provider benchmark last progress::${line:0:1800}"
               done <<< "$progress_lines"
             fi
+            device_stage_log="$(adb -s emulator-5554 shell run-as com.xart.contacts cat cache/provider-benchmark-stage.log 2>/dev/null | tr -d '\r' || true)"
+            if [ -n "$device_stage_log" ]; then
+              {
+                echo '### Provider benchmark device stages'
+                echo '```text'
+                printf '%s\n' "$device_stage_log" | tail -n 80
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              while IFS= read -r line; do
+                [ -z "$line" ] || echo "::notice title=Provider benchmark device stage::$line"
+              done < <(printf '%s\n' "$device_stage_log" | tail -n 20)
+            fi
             while IFS= read -r line; do
               [ -z "$line" ] || echo "::error title=Provider benchmark stack tail::${line:0:1800}"
             done < <(tail -n 12 "$RUNNER_TEMP/contact-provider-benchmark.log")
