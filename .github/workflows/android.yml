@@ -279,8 +279,14 @@ jobs:
               tail -n 120 "$RUNNER_TEMP/contact-provider-benchmark.log"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
+            failure_lines="$(grep -Ei 'exception|error|expected|actual|failed|failure|timed out|timeout|test.*failed|test.*timed out|stateerror' "$RUNNER_TEMP/contact-provider-benchmark.log" | tail -n 20 || true)"
+            if [ -n "$failure_lines" ]; then
+              while IFS= read -r line; do
+                [ -z "$line" ] || echo "::error title=Provider benchmark failure::${line:0:1800}"
+              done <<< "$failure_lines"
+            fi
             while IFS= read -r line; do
-              [ -z "$line" ] || echo "::error title=Provider benchmark failure::$line"
+              [ -z "$line" ] || echo "::error title=Provider benchmark stack tail::${line:0:1800}"
             done < <(tail -n 12 "$RUNNER_TEMP/contact-provider-benchmark.log")
           fi
           set -e

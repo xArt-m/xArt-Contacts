@@ -13,7 +13,9 @@ void main() {
   const minimumVerifiedRate = 50.0;
 
   testWidgets('pause, stop, and restart preserve provider-confirmed progress', (tester) async {
+    print('CONTACT_BENCHMARK_STAGE lifecycle_test_start');
     await tester.runAsync(() async => app.boot());
+    print('CONTACT_BENCHMARK_STAGE lifecycle_app_booted');
     await tester.pumpWidget(const MaterialApp(home: Shell()));
     await tester.pump();
     final previousHandler = Bridge.onEvent;
@@ -25,12 +27,17 @@ void main() {
 
     await tester.runAsync(() async {
       expect(await Bridge.permissions(), isTrue);
+      print('CONTACT_BENCHMARK_STAGE lifecycle_permissions_granted');
       await Bridge.countCreated(); // Drain the shell's ownership refresh.
+      print('CONTACT_BENCHMARK_STAGE lifecycle_initial_count_drained');
       final phone = (650000000000 + DateTime.now().microsecondsSinceEpoch % 300000000).toString();
       const count = 2000;
       final firstRunFuture = app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 20);
+      print('CONTACT_BENCHMARK_STAGE lifecycle_create_started');
       await _waitForAtLeast(() => createEvents, 1);
+      print('CONTACT_BENCHMARK_STAGE lifecycle_first_progress_received');
       await app.togglePause();
+      print('CONTACT_BENCHMARK_STAGE lifecycle_paused');
       await Future<void>.delayed(const Duration(milliseconds: 300));
       final pausedProcessed = app.op.value.processed;
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -38,16 +45,23 @@ void main() {
       expect(app.op.value.processed, pausedProcessed, reason: 'No additional contact may be reported while the native worker is paused.');
 
       await app.togglePause();
+      print('CONTACT_BENCHMARK_STAGE lifecycle_resumed');
       final eventCountAfterResume = createEvents;
       await _waitForAtLeast(() => createEvents, eventCountAfterResume + 1);
+      print('CONTACT_BENCHMARK_STAGE lifecycle_second_progress_received');
       await app.stop();
-      final firstRun = await firstRunFuture;
+      print('CONTACT_BENCHMARK_STAGE lifecycle_stop_requested');
+      final firstRun = await firstRunFuture.timeout(const Duration(minutes: 5));
+      print('CONTACT_BENCHMARK_STAGE lifecycle_stopped_run_completed');
       expect(firstRun, isNotNull);
       expect(firstRun!.stopped, isTrue);
       expect(firstRun.i('pending'), greaterThan(0));
       expect(await Bridge.previewRange(phone, count), firstRun.i('created'));
 
-      final resumedRun = await app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 20);
+      print('CONTACT_BENCHMARK_STAGE lifecycle_restart_started');
+      final resumedRun = await app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 20)
+          .timeout(const Duration(minutes: 5));
+      print('CONTACT_BENCHMARK_STAGE lifecycle_restart_completed');
       expect(resumedRun, isNotNull);
       expect(resumedRun!.i('failed'), 0);
       expect(resumedRun.i('unknown'), 0);
@@ -55,7 +69,10 @@ void main() {
       expect(resumedRun.i('created') + resumedRun.i('skipped'), count);
       expect(await Bridge.previewRange(phone, count), count);
 
-      final deletion = await app.runDelete(phone: phone, count: count, expected: count);
+      print('CONTACT_BENCHMARK_STAGE lifecycle_delete_started');
+      final deletion = await app.runDelete(phone: phone, count: count, expected: count)
+          .timeout(const Duration(minutes: 5));
+      print('CONTACT_BENCHMARK_STAGE lifecycle_delete_completed');
       expect(deletion, isNotNull);
       expect(deletion!.i('deleted'), count);
       expect(deletion.i('failed'), 0);
@@ -350,7 +367,7 @@ Future<Map<String, Object?>> _runVerifiedCase({
 }
 
 Future<void> _waitForAtLeast(int Function() eventCount, int minimum) async {
-  final deadline = DateTime.now().add(const Duration(minutes: 30));
+  final deadline = DateTime.now().add(const Duration(minutes: 5));
   while (eventCount() < minimum && DateTime.now().isBefore(deadline)) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
