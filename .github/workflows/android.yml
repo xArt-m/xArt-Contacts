@@ -272,6 +272,17 @@ jobs:
           done
           pipeline_status=("${PIPESTATUS[@]}")
           test_status=${pipeline_status[0]}
+          if [ "$test_status" -ne 0 ]; then
+            {
+              echo '### Provider benchmark failure output (last 120 lines)'
+              echo '```text'
+              tail -n 120 "$RUNNER_TEMP/contact-provider-benchmark.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            while IFS= read -r line; do
+              [ -z "$line" ] || echo "::error title=Provider benchmark failure::$line"
+            done < <(tail -n 12 "$RUNNER_TEMP/contact-provider-benchmark.log")
+          fi
           set -e
           exit "$test_status"
 
