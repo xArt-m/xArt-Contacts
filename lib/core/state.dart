@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -91,37 +90,18 @@ class OpState {
       );
 }
 
-class OperationRecord {
-  final String id, kind, startedAt, from, to, name, status;
-  final int requested, completed, skipped, failed, duplicate, unknown, pending;
-  const OperationRecord({required this.id, required this.kind, required this.startedAt, required this.from, required this.to, required this.name, required this.status, required this.requested, this.completed = 0, this.skipped = 0, this.failed = 0, this.duplicate = 0, this.unknown = 0, this.pending = 0});
-
-  OperationRecord copy({String? status, int? requested, int? completed, int? skipped, int? failed, int? duplicate, int? unknown, int? pending}) => OperationRecord(
-        id: id, kind: kind, startedAt: startedAt, from: from, to: to, name: name, status: status ?? this.status,
-        requested: requested ?? this.requested, completed: completed ?? this.completed, skipped: skipped ?? this.skipped, failed: failed ?? this.failed, duplicate: duplicate ?? this.duplicate, unknown: unknown ?? this.unknown, pending: pending ?? this.pending);
-
-  Map<String, Object?> toJson() => {'id': id, 'kind': kind, 'startedAt': startedAt, 'from': from, 'to': to, 'name': name, 'status': status, 'requested': requested, 'completed': completed, 'skipped': skipped, 'failed': failed, 'duplicate': duplicate, 'unknown': unknown, 'pending': pending};
-  factory OperationRecord.fromJson(Map<String, dynamic> j) => OperationRecord(
-        id: '${j['id'] ?? ''}', kind: '${j['kind'] ?? 'create'}', startedAt: '${j['startedAt'] ?? ''}', from: '${j['from'] ?? ''}', to: '${j['to'] ?? ''}',
-        name: '${j['name'] ?? ''}', status: '${j['status'] ?? 'done'}', requested: (j['requested'] as num?)?.toInt() ?? 0,
-        completed: (j['completed'] as num?)?.toInt() ?? 0, skipped: (j['skipped'] as num?)?.toInt() ?? 0, failed: (j['failed'] as num?)?.toInt() ?? 0, duplicate: (j['duplicate'] as num?)?.toInt() ?? 0, unknown: (j['unknown'] as num?)?.toInt() ?? 0, pending: (j['pending'] as num?)?.toInt() ?? 0);
-}
-
 class AppState extends ChangeNotifier {
   final ValueNotifier<String> langN = ValueNotifier<String>('en');
   final ValueNotifier<OpState> op = ValueNotifier<OpState>(const OpState());
   final ValueNotifier<int> deviceCount = ValueNotifier<int>(-1); // -1 = unknown yet
-  final ValueNotifier<List<OperationRecord>> history = ValueNotifier<List<OperationRecord>>(<OperationRecord>[]);
-  Future<void> _historyWrite = Future<void>.value();
   Stopwatch? _operationClock;
   Timer? _elapsedTicker;
   String lang = 'en';
   double glass = 0.35;
   int themeIdx = 0;
-  int batchSize = 200;
+  final int batchSize = 400;
   bool lite = false;
   bool haptics = true;
-  bool confirmCreate = true;
   String lastPhone = '', lastName = '', lastCount = '10000';
   bool booted = false;
 
@@ -130,31 +110,16 @@ class AppState extends ChangeNotifier {
     lang = p.getString('lang') ?? 'en';
     glass = p.getDouble('transp') ?? 0.35;
     themeIdx = p.getInt('theme') ?? 0;
-    batchSize = (p.getInt('batchSize') ?? 200).clamp(1, 500).toInt();
     lite = p.getBool('lite') ?? false;
     haptics = p.getBool('haptics') ?? true;
-    confirmCreate = p.getBool('confirmCreate') ?? true;
     lastPhone = p.getString('lastPhone') ?? '';
     lastName = p.getString('lastName') ?? '';
     lastCount = p.getString('lastCount') ?? '10000';
-    try {
-      final rawHistory = p.getString('operationHistory');
-      if (rawHistory != null) {
-        final decoded = jsonDecode(rawHistory) as List;
-        history.value = decoded.whereType<Map>().map((e) {
-          final record = OperationRecord.fromJson(Map<String, dynamic>.from(e));
-          return record.status == 'running' ? record.copy(status: 'stopped') : record;
-        }).toList();
-      }
-    } catch (_) {
-      history.value = <OperationRecord>[];
-    }
     L10n.lang = lang;
     langN.value = lang;
     GlassCfg.level.value = glass;
     GlassCfg.lite.value = lite;
     ThemeCfg.index.value = themeIdx;
-    await _saveHistory();
     Bridge.init();
     Bridge.onEvent = _onEvent;
     booted = true;
@@ -202,25 +167,6 @@ class AppState extends ChangeNotifier {
     return clock?.elapsedMilliseconds ?? 0;
   }
 
-  Future<void> _saveHistory() {
-    final snapshot = jsonEncode(history.value.map((e) => e.toJson()).toList());
-    _historyWrite = _historyWrite.then((_) async {
-      try {
-        final p = await SharedPreferences.getInstance();
-        await p.setString('operationHistory', snapshot);
-      } catch (_) {
-        // History persistence must never block contact operations.
-      }
-    });
-    return _historyWrite;
-  }
-
-  Future<void> _putHistory(OperationRecord record) async {
-    final next = <OperationRecord>[record, ...history.value.where((e) => e.id != record.id)].take(250).toList();
-    history.value = next;
-    await _saveHistory();
-  }
-
   Future<void> _save(String k, Object v) async {
     final p = await SharedPreferences.getInstance();
     if (v is String) await p.setString(k, v);
@@ -251,20 +197,12 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setBatchSize(int value) async {
-    batchSize = value.clamp(1, 500).toInt();
-    notifyListeners();
-    await _save('batchSize', batchSize);
-  }
-
   Future<void> setFlag(String k, bool v) async {
     if (k == 'lite') {
       lite = v;
       GlassCfg.lite.value = v;
     } else if (k == 'haptics') {
       haptics = v;
-    } else if (k == 'confirmCreate') {
-      confirmCreate = v;
     }
     await _save(k, v);
     notifyListeners();
@@ -292,78 +230,113 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ operations
-  Future<OpResult?> runCreate(String phone, String name, int count, {bool allowDuplicates = false, List<Map<String, Object?>> historicalRanges = const [], List<Map<String, Object?>>? contacts, int? batchSizeOverride}) async {
+  Future<OpResult?> runCreate(
+    String phone,
+    String name,
+    int count, {
+    List<Map<String, Object?>> historicalRanges = const [],
+    List<Map<String, Object?>>? contacts,
+  }) async {
     if (op.value.running) return null;
-    final id = DateTime.now().microsecondsSinceEpoch.toString();
-    final lastPhone = contacts == null || contacts.isEmpty ? (phoneAt(phone, count - 1) ?? phone) : '${contacts.last['phone'] ?? phone}';
-    final record = OperationRecord(id: id, kind: 'create', startedAt: DateTime.now().toIso8601String(), from: phone, to: lastPhone, name: name, status: 'running', requested: count, pending: count);
     op.value = OpState(kind: OpKind.create, phase: OpPhase.running, total: count, pending: count, remaining: count);
     _startOperationClock();
-    unawaited(_putHistory(record));
-    var finalRecord = record;
     OpResult? operationResult;
     try {
       if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
-      final effectiveBatchSize = batchSizeOverride ?? batchSize;
-      final r = contacts == null
-          ? await Bridge.create(phone: phone, name: name, count: count, batchId: 'xart_$id', allowDuplicates: allowDuplicates, batchSize: effectiveBatchSize, historicalRanges: historicalRanges)
-          : await Bridge.createList(contacts: contacts, batchId: 'xart_$id', allowDuplicates: allowDuplicates, batchSize: effectiveBatchSize, historicalRanges: historicalRanges);
-      operationResult = r;
-      final phase = r.error != null ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done);
+      final result = contacts == null
+          ? await Bridge.create(
+              phone: phone,
+              name: name,
+              count: count,
+              batchId: DateTime.now().microsecondsSinceEpoch.toString(),
+              batchSize: batchSize,
+              historicalRanges: historicalRanges,
+            )
+          : await Bridge.createList(
+              contacts: contacts,
+              batchId: DateTime.now().microsecondsSinceEpoch.toString(),
+              batchSize: batchSize,
+              historicalRanges: historicalRanges,
+            );
+      operationResult = result;
+      final phase = result.error != null ? OpPhase.error : (result.stopped ? OpPhase.stopped : OpPhase.done);
       final elapsedMs = _stopOperationClock();
-      op.value = op.value.copy(phase: phase, created: r.i('created'), skipped: r.i('skipped'), failed: r.i('failed'), unknown: r.i('unknown'), duplicate: r.i('duplicate'), processed: r.i('processed'), pending: r.i('pending'), remaining: r.i('remaining'), elapsedMs: r.i('elapsedMs') > 0 ? r.i('elapsedMs') : elapsedMs, rate: r.d('rate'), currentRate: r.d('currentRate'), message: r.error ?? '');
-      finalRecord = record.copy(status: phase.name, completed: r.i('created'), skipped: r.i('skipped'), failed: r.i('failed'), duplicate: r.i('duplicate'), unknown: r.i('unknown'), pending: r.i('pending'));
+      op.value = op.value.copy(
+        phase: phase,
+        created: result.i('created'),
+        skipped: result.i('skipped'),
+        failed: result.i('failed'),
+        unknown: result.i('unknown'),
+        duplicate: result.i('duplicate'),
+        processed: result.i('processed'),
+        pending: result.i('pending'),
+        remaining: result.i('remaining'),
+        elapsedMs: result.i('elapsedMs') > 0 ? result.i('elapsedMs') : elapsedMs,
+        rate: result.d('rate'),
+        currentRate: result.d('currentRate'),
+        message: result.error ?? '',
+      );
       buzz(true);
-    } on PlatformException catch (e) {
+    } on PlatformException catch (error) {
       final elapsedMs = _stopOperationClock();
-      op.value = op.value.copy(phase: OpPhase.error, pending: (count - op.value.processed).clamp(0, count).toInt(), remaining: (count - op.value.processed).clamp(0, count).toInt(), elapsedMs: elapsedMs, message: e.code == 'permission' ? 'perm' : (e.message ?? ''));
-      finalRecord = record.copy(status: 'error', completed: op.value.created, skipped: op.value.skipped, failed: op.value.failed, duplicate: op.value.duplicate, unknown: op.value.unknown, pending: op.value.pending);
-    } catch (e) {
+      final pending = (count - op.value.processed).clamp(0, count).toInt();
+      op.value = op.value.copy(
+        phase: OpPhase.error,
+        pending: pending,
+        remaining: pending,
+        elapsedMs: elapsedMs,
+        message: error.code == 'permission' ? 'perm' : (error.message ?? ''),
+      );
+    } catch (error) {
       final elapsedMs = _stopOperationClock();
-      op.value = op.value.copy(phase: OpPhase.error, pending: (count - op.value.processed).clamp(0, count).toInt(), remaining: (count - op.value.processed).clamp(0, count).toInt(), elapsedMs: elapsedMs, message: '$e');
-      finalRecord = record.copy(status: 'error', completed: op.value.created, skipped: op.value.skipped, failed: op.value.failed, duplicate: op.value.duplicate, unknown: op.value.unknown, pending: op.value.pending);
+      final pending = (count - op.value.processed).clamp(0, count).toInt();
+      op.value = op.value.copy(phase: OpPhase.error, pending: pending, remaining: pending, elapsedMs: elapsedMs, message: '$error');
     }
-    await _putHistory(finalRecord);
     refreshCount();
     return operationResult;
   }
 
   Future<OpResult?> runDelete({String? phone, int count = 0, required int expected, List<int>? dataIds}) async {
     if (op.value.running) return null;
-    final id = DateTime.now().microsecondsSinceEpoch.toString();
-    final record = OperationRecord(id: id, kind: 'delete', startedAt: DateTime.now().toIso8601String(), from: phone ?? (dataIds == null ? 'xArt' : 'selected'), to: phone == null ? '' : (phoneAt(phone, count - 1) ?? phone), name: '', status: 'running', requested: expected, pending: expected);
     op.value = OpState(kind: OpKind.delete, phase: OpPhase.running, total: expected, pending: expected, remaining: expected);
     _startOperationClock();
-    unawaited(_putHistory(record));
-    var finalRecord = record;
     OpResult? operationResult;
     try {
       if (!await Bridge.permissions()) throw PlatformException(code: 'permission', message: 'perm');
-      final r = dataIds != null
+      final result = dataIds != null
           ? await Bridge.deletePhoneRows(dataIds)
           : phone == null
               ? await Bridge.deleteCreated()
               : await Bridge.deleteRange(phone, count);
-      operationResult = r;
-      final phase = r.error != null ? OpPhase.error : (r.stopped ? OpPhase.stopped : OpPhase.done);
+      operationResult = result;
+      final phase = result.error != null ? OpPhase.error : (result.stopped ? OpPhase.stopped : OpPhase.done);
       final elapsedMs = _stopOperationClock();
-      final deleted = r.i('deleted');
-      final failed = r.i('failed');
-      final unknown = r.i('unknown');
-      final pending = r.i('pending');
-      op.value = op.value.copy(phase: phase, deleted: deleted, failed: failed, unknown: unknown, processed: deleted + failed + unknown, total: r.i('requested'), pending: pending, remaining: r.i('remaining'), elapsedMs: r.i('elapsedMs') > 0 ? r.i('elapsedMs') : elapsedMs, rate: r.d('rate'), currentRate: r.d('currentRate'), message: r.error ?? ((r.m['method'] as String?) ?? ''));
-      finalRecord = record.copy(status: phase.name, requested: r.i('requested'), completed: deleted, failed: failed, unknown: unknown, pending: pending);
+      final deleted = result.i('deleted');
+      final failed = result.i('failed');
+      final unknown = result.i('unknown');
+      final pending = result.i('pending');
+      op.value = op.value.copy(
+        phase: phase,
+        deleted: deleted,
+        failed: failed,
+        unknown: unknown,
+        processed: deleted + failed + unknown,
+        total: result.i('requested'),
+        pending: pending,
+        remaining: result.i('remaining'),
+        elapsedMs: result.i('elapsedMs') > 0 ? result.i('elapsedMs') : elapsedMs,
+        rate: result.d('rate'),
+        currentRate: result.d('currentRate'),
+        message: result.error ?? ((result.m['method'] as String?) ?? ''),
+      );
       buzz(true);
-    } on PlatformException catch (e) {
+    } on PlatformException catch (error) {
       final elapsedMs = _stopOperationClock();
-      op.value = op.value.copy(phase: OpPhase.error, elapsedMs: elapsedMs, message: e.code == 'permission' ? 'perm' : (e.message ?? ''));
-      finalRecord = record.copy(status: 'error', completed: op.value.deleted, failed: op.value.failed, unknown: op.value.unknown, pending: op.value.pending);
-    } catch (e) {
+      op.value = op.value.copy(phase: OpPhase.error, elapsedMs: elapsedMs, message: error.code == 'permission' ? 'perm' : (error.message ?? ''));
+    } catch (error) {
       final elapsedMs = _stopOperationClock();
-      op.value = op.value.copy(phase: OpPhase.error, elapsedMs: elapsedMs, message: '$e');
-      finalRecord = record.copy(status: 'error', completed: op.value.deleted, failed: op.value.failed, unknown: op.value.unknown, pending: op.value.pending);
+      op.value = op.value.copy(phase: OpPhase.error, elapsedMs: elapsedMs, message: '$error');
     }
-    await _putHistory(finalRecord);
     refreshCount();
     return operationResult;
   }

@@ -6,7 +6,6 @@ import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
 import '../ui/widgets.dart';
-import 'numbers.dart';
 
 class CreatePage extends StatefulWidget {
   const CreatePage({super.key});
@@ -19,7 +18,6 @@ class _CreatePageState extends State<CreatePage> {
   late final TextEditingController _name = TextEditingController(text: app.lastName);
   late final TextEditingController _count = TextEditingController(text: app.lastCount.isEmpty ? '$kDefaultCount' : app.lastCount);
   String? error;
-  bool checking = false;
   List<ImportedContact> _importedContacts = const [];
 
   @override
@@ -32,11 +30,6 @@ class _CreatePageState extends State<CreatePage> {
 
   int get _n => int.tryParse(_count.text.trim()) ?? 0;
 
-  List<Map<String, Object?>> get _historicalRanges => app.history.value
-      .where((r) => r.kind == 'create' && r.completed == r.requested && r.skipped == 0 && r.failed == 0)
-      .map((r) => <String, Object?>{'startPhone': r.from, 'count': r.requested})
-      .toList(growable: false);
-
   String? _validate() {
     final p = _phone.text.trim();
     if (!validPhone(p)) return 'err_phone'.tr;
@@ -45,41 +38,6 @@ class _CreatePageState extends State<CreatePage> {
     if (!rangeFits(p, n)) return 'err_range'.tr;
     if (_name.text.trim().length > 60) return 'err_name'.tr;
     return null;
-  }
-
-  /// 0 = cancel, 1 = create only new numbers, 2 = create all (including duplicates)
-  Future<int> _dupDialog(int dup, int n, int previouslyCreated, int alreadyOnDevice, int previouslyDeleted, List<String> samples) async {
-    final r = await showDialog<int>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: L10n.rtl ? TextDirection.rtl : TextDirection.ltr,
-        child: AlertDialog(
-          backgroundColor: const Color(0xF0101A2E),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: C.warn.o(0.6))),
-          title: Row(children: [Icon(Icons.warning_amber_rounded, color: C.warn), const SizedBox(width: 10), Expanded(child: Text('dup_title'.tr, style: const TextStyle(fontWeight: FontWeight.w800)))]),
-          content: SingleChildScrollView(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Text('dup_body'.trf([dup, n]), style: const TextStyle(color: C.text2, height: 1.6)),
-              const SizedBox(height: 6),
-              Text('dup_sources'.trf([alreadyOnDevice, previouslyCreated]), style: const TextStyle(color: C.text2, height: 1.5)),
-              if (previouslyDeleted > 0) ...[
-                const SizedBox(height: 6),
-                Text('dup_deleted'.trf([previouslyDeleted]), style: TextStyle(color: C.warn, fontWeight: FontWeight.w800, height: 1.5)),
-              ],
-              const SizedBox(height: 10),
-              Directionality(textDirection: TextDirection.ltr, child: Text('${samples.join('\n')}${dup > samples.length ? '\n…' : ''}', style: TextStyle(color: C.warn, height: 1.6, fontWeight: FontWeight.w700))),
-            ]),
-          ),
-          actionsOverflowAlignment: OverflowBarAlignment.end,
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, 0), child: Text('dup_cancel'.tr)),
-            TextButton(onPressed: () => Navigator.pop(ctx, 2), child: Text('dup_all'.tr, style: TextStyle(color: C.warn))),
-            TextButton(onPressed: () => Navigator.pop(ctx, 1), child: Text('dup_skip'.tr, style: TextStyle(color: C.cyan, fontWeight: FontWeight.w800))),
-          ],
-        ),
-      ),
-    );
-    return r ?? 0;
   }
 
   Future<void> _useImported(String content) async {
@@ -131,37 +89,15 @@ class _CreatePageState extends State<CreatePage> {
   Future<void> _startImported() async {
     if (_importedContacts.isEmpty) return;
     FocusScope.of(context).unfocus();
-    setState(() => checking = true);
     final contacts = List<ImportedContact>.unmodifiable(_importedContacts);
-    final ranges = _historicalRanges;
-    var allowDup = false;
-    var confirmed = false;
-    try {
-      if (!await Bridge.permissions()) {
-        if (mounted) setState(() => error = 'perm_denied'.tr);
-        return;
-      }
-      final preview = await Bridge.previewCreateList(contacts.map((e) => e.toMap()).toList(growable: false), historicalRanges: ranges);
-      if (!mounted) return;
-      if (preview.duplicates > 0) {
-        final choice = await _dupDialog(preview.duplicates, contacts.length, preview.previouslyCreated, preview.alreadyOnDevice, preview.previouslyDeleted, preview.samples);
-        if (choice == 0 || !mounted) return;
-        allowDup = choice == 2;
-        confirmed = true;
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = '$e');
-      return;
-    } finally {
-      if (mounted) setState(() => checking = false);
-    }
-    if (!confirmed && app.confirmCreate) {
-      final ok = await confirmDialog(context, 'confirm_create'.tr, 'confirm_create_body'.trf([contacts.length, contacts.first.phone, contacts.last.phone]), yes: 'start'.tr);
-      if (!ok) return;
-    }
     await app.remember(contacts.first.phone, contacts.first.name, '${contacts.length}');
     app.buzz(true);
-    app.runCreate(contacts.first.phone, 'imported', contacts.length, allowDuplicates: allowDup, historicalRanges: ranges, contacts: contacts.map((e) => e.toMap()).toList(growable: false));
+    app.runCreate(
+      contacts.first.phone,
+      'imported',
+      contacts.length,
+      contacts: contacts.map((e) => e.toMap()).toList(growable: false),
+    );
   }
 
   Future<void> _start() async {
@@ -169,41 +105,16 @@ class _CreatePageState extends State<CreatePage> {
       await _startImported();
       return;
     }
-    final e = _validate();
-    setState(() => error = e);
-    if (e != null) return;
+    final validationError = _validate();
+    setState(() => error = validationError);
+    if (validationError != null) return;
     FocusScope.of(context).unfocus();
-    final p = _phone.text.trim(), nm = _name.text.trim(), n = _n;
-    setState(() => checking = true);
-    final historicalRanges = _historicalRanges;
-    var allowDup = false;
-    var confirmed = false;
-    try {
-      if (!await Bridge.permissions()) {
-        if (mounted) setState(() => error = 'perm_denied'.tr);
-        return;
-      }
-      final pv = await Bridge.previewCreate(p, n, historicalRanges: historicalRanges);
-      if (!mounted) return;
-      if (pv.duplicates > 0) {
-        final c = await _dupDialog(pv.duplicates, n, pv.previouslyCreated, pv.alreadyOnDevice, pv.previouslyDeleted, pv.samples);
-        if (c == 0 || !mounted) return;
-        allowDup = c == 2;
-        confirmed = true;
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = e == 'perm' ? 'perm_denied'.tr : '$e');
-      return;
-    } finally {
-      if (mounted) setState(() => checking = false);
-    }
-    if (!confirmed && app.confirmCreate) {
-      final ok = await confirmDialog(context, 'confirm_create'.tr, 'confirm_create_body'.trf([n, phoneAt(p, 0) ?? p, phoneAt(p, n - 1) ?? p]), yes: 'start'.tr);
-      if (!ok) return;
-    }
-    await app.remember(p, nm, _count.text.trim());
+    final phone = _phone.text.trim();
+    final name = _name.text.trim();
+    final count = _n;
+    await app.remember(phone, name, _count.text.trim());
     app.buzz(true);
-    app.runCreate(p, nm, n, allowDuplicates: allowDup, historicalRanges: historicalRanges);
+    app.runCreate(phone, name, count);
   }
 
   @override
@@ -276,12 +187,11 @@ class _CreatePageState extends State<CreatePage> {
             if (busy)
               GlassButton(label: 'stop'.tr, icon: Icons.stop_circle_outlined, color: C.err, onPressed: app.stop)
             else
-              GradientButton(label: 'start_create'.tr, icon: Icons.bolt_rounded, busy: checking, onPressed: _start),
+              GradientButton(label: 'start_create'.tr, icon: Icons.bolt_rounded, onPressed: _start),
             const SizedBox(height: 12),
             ValueListenableBuilder<int>(
               valueListenable: app.deviceCount,
               builder: (context, cnt, _) => Glass(
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NumbersPage())),
                 padding: const EdgeInsets.all(14),
                 child: Row(children: [
                   Icon(Icons.format_list_numbered_rounded, color: C.cyan, size: 28),

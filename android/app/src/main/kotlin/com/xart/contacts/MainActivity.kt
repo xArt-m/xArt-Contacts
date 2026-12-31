@@ -40,9 +40,9 @@ class MainActivity : FlutterActivity() {
     private val importFileRequest = 7402
     private val cancelRequested = AtomicBoolean(false)
     private val pauseRequested = AtomicBoolean(false)
-    private val maxContactsPerRequest = 100000
+    private val maxContactsPerRequest = 10000
     private val maxRangeDelete = 100000
-    private val contactsPerBatch = 200
+    private val contactsPerBatch = 400
     private val deleteIdsPerStatement = 400
     private val deleteStatementsPerBatch = 6
     private val markerPrefix = "xArtContacts:"
@@ -895,6 +895,8 @@ class MainActivity : FlutterActivity() {
             val createdInRange = outcomes.values.count { it != null }
             val batchElapsedNanos = (System.nanoTime() - batchStarted).coerceAtLeast(1L)
             currentRate = createdInRange * 1_000_000_000.0 / batchElapsedNanos
+            var lastOutcome = "pending"
+            var lastRawContactId: Long? = null
             for (index in start until end) {
                 val item = inputs[index]
                 val isDuplicate = duplicates.contains(index)
@@ -913,15 +915,16 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 processed++
-                emitProgress(item, outcome, rawContactId)
+                lastOutcome = outcome
+                lastRawContactId = rawContactId
             }
+            // One UI update per committed provider batch is enough for responsive progress and
+            // avoids sending thousands of platform-channel events for a 10,000-contact run.
+            emitProgress(inputs[end - 1], lastOutcome, lastRawContactId)
             peakHeapBytes = maxOf(peakHeapBytes, usedHeapBytes())
             start = end
         }
-        // Emit a terminal per-item pending outcome for targets not reached after a stop request.
-        if (processed < count) {
-            for (index in processed until count) emitProgress(inputs[index], "pending", null)
-        }
+        if (processed < count) emitProgress(inputs.last(), "pending", null)
         val heapEndBytes = usedHeapBytes()
         peakHeapBytes = maxOf(peakHeapBytes, heapEndBytes)
         val elapsedMs = (System.nanoTime() - started) / 1_000_000.0

@@ -23,12 +23,12 @@ class Bridge {
 
   static Future<bool> permissions() async => await _ch.invokeMethod<bool>('requestPermissions') ?? false;
 
-  static Future<OpResult> create({required String phone, required String name, required int count, required String batchId, bool allowDuplicates = false, int batchSize = 200, List<Map<String, Object?>> historicalRanges = const []}) async {
+  static Future<OpResult> create({required String phone, required String name, required int count, required String batchId, bool allowDuplicates = false, int batchSize = 400, List<Map<String, Object?>> historicalRanges = const []}) async {
     final r = await _ch.invokeMapMethod<String, dynamic>('createContacts', {'startPhone': phone, 'baseName': name, 'count': count, 'batchId': batchId, 'allowDuplicates': allowDuplicates, 'historicalRanges': historicalRanges, 'batchSize': batchSize});
     return OpResult(r ?? <String, dynamic>{});
   }
 
-  static Future<OpResult> createList({required List<Map<String, Object?>> contacts, required String batchId, bool allowDuplicates = false, int batchSize = 200, List<Map<String, Object?>> historicalRanges = const []}) async {
+  static Future<OpResult> createList({required List<Map<String, Object?>> contacts, required String batchId, bool allowDuplicates = false, int batchSize = 400, List<Map<String, Object?>> historicalRanges = const []}) async {
     final r = await _ch.invokeMapMethod<String, dynamic>('createContactList', {'contacts': contacts, 'batchId': batchId, 'allowDuplicates': allowDuplicates, 'historicalRanges': historicalRanges, 'batchSize': batchSize});
     return OpResult(r ?? <String, dynamic>{});
   }

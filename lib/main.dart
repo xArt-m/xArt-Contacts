@@ -5,7 +5,6 @@ import 'core/i18n.dart';
 import 'core/state.dart';
 import 'core/theme.dart';
 import 'pages/create.dart';
-import 'pages/delete.dart';
 import 'pages/settings.dart';
 import 'ui/capsule.dart';
 import 'ui/dock.dart';
@@ -113,7 +112,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
         const Positioned.fill(child: AuroraBackground()),
         FadeTransition(
           opacity: CurvedAnimation(parent: _t, curve: Curves.easeOut),
-          child: IndexedStack(index: tab, children: const [CreatePage(), DeletePage(), SettingsPage()]),
+          child: IndexedStack(index: tab, children: const [CreatePage(), SettingsPage()]),
         ),
         Positioned(top: top > 14 ? top - 8 : 4, left: 0, right: 0, child: const Center(child: OpCapsule())),
       ]),
@@ -122,7 +121,6 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
         onTap: go,
         items: [
           DockItem(Icons.person_add_alt_outlined, Icons.person_add_alt_1_rounded, 'nav_create'.tr),
-          DockItem(Icons.delete_outline_rounded, Icons.delete_sweep_rounded, 'nav_delete'.tr),
           DockItem(Icons.tune_rounded, Icons.tune_rounded, 'nav_settings'.tr),
         ],
       ),

@@ -9,7 +9,7 @@ class DockItem {
   const DockItem(this.icon, this.iconActive, this.label);
 }
 
-/// Floating liquid-glass dock (3 destinations) with a sliding glow capsule.
+/// Floating liquid-glass dock with a sliding glow capsule.
 class FloatDock extends StatelessWidget {
   final List<DockItem> items;
   final int index;

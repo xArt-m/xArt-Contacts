@@ -4,7 +4,6 @@ import '../core/i18n.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
 import '../ui/widgets.dart';
-import 'history.dart';
 
 const String kVersion = '4.2.0';
 const int kBuildNo = 6;
@@ -62,14 +61,6 @@ class SettingsPage extends StatelessWidget {
               Slider(value: app.glass, min: 0, max: 1, divisions: 100, activeColor: C.cyan, onChanged: (v) => app.setGlass(v)),
               _sw('lite_mode'.tr, 'lite_sub'.tr, app.lite, (v) => app.setFlag('lite', v)),
               _sw('haptics'.tr, null, app.haptics, (v) => app.setFlag('haptics', v)),
-              _sw('confirm_create_setting'.tr, null, app.confirmCreate, (v) => app.setFlag('confirmCreate', v)),
-              const SizedBox(height: 8),
-              Text('batch_size'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
-              Text('batch_size_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 11.5)),
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, children: [
-                for (final n in const [50, 100, 200, 400]) ChipX(label: '$n', selected: app.batchSize == n, onTap: () => app.setBatchSize(n)),
-              ]),
               const SizedBox(height: 8),
               Text('language'.tr, style: const TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 10),
@@ -82,18 +73,6 @@ class SettingsPage extends StatelessWidget {
           ),
           SectionTitle('privacy'.tr),
           Glass(child: Text('privacy_text'.tr, style: const TextStyle(color: C.text2, height: 1.6, fontSize: 12.5))),
-          SectionTitle('history_title'.tr),
-          Glass(
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HistoryPage())),
-            child: Row(children: [
-              Container(width: 42, height: 42, decoration: BoxDecoration(color: C.cyan.o(0.12), shape: BoxShape.circle), child: Icon(Icons.history_rounded, color: C.cyan)),
-              const SizedBox(width: 12),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('history_title'.tr, style: const TextStyle(fontWeight: FontWeight.w800)), Text('history_sub'.tr, style: const TextStyle(color: C.text2, fontSize: 12))])),
-              ValueListenableBuilder<List<OperationRecord>>(valueListenable: app.history, builder: (context, items, _) => Text('${items.length}', style: TextStyle(color: C.cyan, fontWeight: FontWeight.w900))),
-              const SizedBox(width: 6),
-              Icon(L10n.rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded, color: C.text2),
-            ]),
-          ),
           SectionTitle('about'.tr),
           Glass(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

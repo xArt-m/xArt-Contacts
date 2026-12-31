@@ -1,8 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xart_contacts/core/gen.dart';
-import 'package:xart_contacts/core/state.dart';
 
 void main() {
+  test('default and maximum generation size are 10,000 contacts', () {
+    expect(kDefaultCount, 10000);
+    expect(kMaxPerRun, 10000);
+    expect(rangeFits('09120000000', kMaxPerRun), isTrue);
+  });
+
   test('validPhone accepts 7-15 digits only', () {
     expect(validPhone('09120000000'), isTrue);
     expect(validPhone('123456'), isFalse);
@@ -27,17 +32,5 @@ void main() {
     expect(nameAt('Ali', 2), 'Ali 3');
     expect(nameAt('Person {n}', 9), 'Person 10');
     expect(nameAt('', 0), 'xArt Contact 1');
-  });
-
-  test('operation history record survives JSON round-trip', () {
-    const original = OperationRecord(id: 'a1', kind: 'create', startedAt: '2026-12-21T10:00:00.000Z', from: '09120000000', to: '09120000002', name: 'Test', status: 'done', requested: 3, completed: 2, skipped: 1, duplicate: 1);
-    final copy = OperationRecord.fromJson(original.toJson());
-    expect(copy.id, original.id);
-    expect(copy.kind, original.kind);
-    expect(copy.from, original.from);
-    expect(copy.to, original.to);
-    expect(copy.completed, 2);
-    expect(copy.skipped, 1);
-    expect(copy.duplicate, 1);
   });
 }
