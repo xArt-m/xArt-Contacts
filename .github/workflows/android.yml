@@ -316,11 +316,19 @@ jobs:
             tail -n 120 "$RUNNER_TEMP/provider-emulator.log" 2>&1 || true
             echo '### Emulator logcat tail'
             tail -n 200 "$RUNNER_TEMP/provider-emulator-logcat.txt" 2>&1 || true
+            echo '### Provider benchmark stage markers from logcat'
+            grep -E 'CONTACT_BENCHMARK_STAGE|CONTACT_BATCH_TUNING|CONTACT_BENCHMARK ' "$RUNNER_TEMP/provider-emulator-logcat.txt" 2>&1 | tail -n 50 || true
           } | tee "$diagnostics"
           cat "$diagnostics" >> "$GITHUB_STEP_SUMMARY"
           if [ -f "$RUNNER_TEMP/provider-emulator.log" ]; then
             excerpt="$(tail -n 30 "$RUNNER_TEMP/provider-emulator.log" | tr '\n' ' ' | cut -c1-2500)"
             echo "::notice title=Emulator log tail::$excerpt"
+          fi
+          if [ -f "$RUNNER_TEMP/provider-emulator-logcat.txt" ]; then
+            stage_excerpt="$(grep -E 'CONTACT_BENCHMARK_STAGE|CONTACT_BATCH_TUNING|CONTACT_BENCHMARK ' "$RUNNER_TEMP/provider-emulator-logcat.txt" | tail -n 20 | tr '\n' ' ' | cut -c1-3000 || true)"
+            if [ -n "$stage_excerpt" ]; then
+              echo "::notice title=Provider benchmark stages::$stage_excerpt"
+            fi
           fi
 
       - name: Upload provider benchmark diagnostics

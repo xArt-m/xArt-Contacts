@@ -13,9 +13,9 @@ void main() {
   const minimumVerifiedRate = 50.0;
 
   testWidgets('pause, stop, and restart preserve provider-confirmed progress', (tester) async {
-    print('CONTACT_BENCHMARK_STAGE lifecycle_test_start');
+    stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_test_start');
     await tester.runAsync(() async => app.boot());
-    print('CONTACT_BENCHMARK_STAGE lifecycle_app_booted');
+    stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_app_booted');
     await tester.pumpWidget(const MaterialApp(home: Shell()));
     await tester.pump();
     final previousHandler = Bridge.onEvent;
@@ -27,17 +27,17 @@ void main() {
 
     await tester.runAsync(() async {
       expect(await Bridge.permissions(), isTrue);
-      print('CONTACT_BENCHMARK_STAGE lifecycle_permissions_granted');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_permissions_granted');
       await Bridge.countCreated(); // Drain the shell's ownership refresh.
-      print('CONTACT_BENCHMARK_STAGE lifecycle_initial_count_drained');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_initial_count_drained');
       final phone = (650000000000 + DateTime.now().microsecondsSinceEpoch % 300000000).toString();
       const count = 20;
       final firstRunFuture = app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 2);
-      print('CONTACT_BENCHMARK_STAGE lifecycle_create_started');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_create_started');
       await _waitForAtLeast(() => createEvents, 1);
-      print('CONTACT_BENCHMARK_STAGE lifecycle_first_progress_received');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_first_progress_received');
       await app.togglePause();
-      print('CONTACT_BENCHMARK_STAGE lifecycle_paused');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_paused');
       await Future<void>.delayed(const Duration(milliseconds: 300));
       final pausedProcessed = app.op.value.processed;
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -45,23 +45,23 @@ void main() {
       expect(app.op.value.processed, pausedProcessed, reason: 'No additional contact may be reported while the native worker is paused.');
 
       await app.togglePause();
-      print('CONTACT_BENCHMARK_STAGE lifecycle_resumed');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_resumed');
       final eventCountAfterResume = createEvents;
       await _waitForAtLeast(() => createEvents, eventCountAfterResume + 1);
-      print('CONTACT_BENCHMARK_STAGE lifecycle_second_progress_received');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_second_progress_received');
       await app.stop();
-      print('CONTACT_BENCHMARK_STAGE lifecycle_stop_requested');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_stop_requested');
       final firstRun = await firstRunFuture.timeout(const Duration(minutes: 5));
-      print('CONTACT_BENCHMARK_STAGE lifecycle_stopped_run_completed');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_stopped_run_completed');
       expect(firstRun, isNotNull);
       expect(firstRun!.stopped, isTrue);
       expect(firstRun.i('pending'), greaterThan(0));
       expect(await Bridge.previewRange(phone, count), firstRun.i('created'));
 
-      print('CONTACT_BENCHMARK_STAGE lifecycle_restart_started');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_restart_started');
       final resumedRun = await app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 2)
           .timeout(const Duration(minutes: 5));
-      print('CONTACT_BENCHMARK_STAGE lifecycle_restart_completed');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_restart_completed');
       expect(resumedRun, isNotNull);
       expect(resumedRun!.i('failed'), 0);
       expect(resumedRun.i('unknown'), 0);
@@ -69,10 +69,10 @@ void main() {
       expect(resumedRun.i('created') + resumedRun.i('skipped'), count);
       expect(await Bridge.previewRange(phone, count), count);
 
-      print('CONTACT_BENCHMARK_STAGE lifecycle_delete_started');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_delete_started');
       final deletion = await app.runDelete(phone: phone, count: count, expected: count)
           .timeout(const Duration(minutes: 5));
-      print('CONTACT_BENCHMARK_STAGE lifecycle_delete_completed');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE lifecycle_delete_completed');
       expect(deletion, isNotNull);
       expect(deletion!.i('deleted'), count);
       expect(deletion.i('failed'), 0);
@@ -88,16 +88,16 @@ void main() {
       await tester.runAsync(() async {
         await app.boot();
       });
-      print('CONTACT_BENCHMARK_STAGE app_booted');
+      stdout.writeln('CONTACT_BENCHMARK_STAGE app_booted');
       await tester.pumpWidget(const MaterialApp(home: Shell()));
       await tester.pump();
       final appEventHandler = Bridge.onEvent;
       await tester.runAsync(() async {
         final granted = await Bridge.permissions();
         expect(granted, isTrue, reason: 'The emulator must grant READ_CONTACTS and WRITE_CONTACTS before running the benchmark.');
-        print('CONTACT_BENCHMARK_STAGE permissions_granted');
+        stdout.writeln('CONTACT_BENCHMARK_STAGE permissions_granted');
         await Bridge.countCreated(); // Drain Shell's initial ownership refresh.
-        print('CONTACT_BENCHMARK_STAGE initial_provider_refresh_drained');
+        stdout.writeln('CONTACT_BENCHMARK_STAGE initial_provider_refresh_drained');
 
         final seed = 700000000000 + (DateTime.now().microsecondsSinceEpoch % 400000000);
         final tuning = <Map<String, Object?>>[];
@@ -112,7 +112,7 @@ void main() {
         for (var round = 0; round < 2; round++) {
           final roundCandidates = round == 0 ? candidates : candidates.reversed.toList();
           for (final candidate in roundCandidates) {
-            print('CONTACT_BENCHMARK_STAGE tuning_trial_start round=${round + 1} batch=$candidate');
+            stdout.writeln('CONTACT_BENCHMARK_STAGE tuning_trial_start round=${round + 1} batch=$candidate');
             final report = await _runVerifiedCase(
               appEventHandler: appEventHandler,
               count: 500,
@@ -125,7 +125,7 @@ void main() {
             final sample = <String, Object?>{'batchSizeContacts': candidate, 'round': round + 1, ...report};
             tuning.add(sample);
             if (report['verified'] == true) ratesByBatch.putIfAbsent(candidate, () => <double>[]).add(rate);
-            print('CONTACT_BATCH_TUNING ${jsonEncode(sample)}');
+            stdout.writeln('CONTACT_BATCH_TUNING ${jsonEncode(sample)}');
           }
         }
         for (final candidate in candidates) {
@@ -138,13 +138,13 @@ void main() {
           }
         }
         expect(bestBatchSize, greaterThan(0), reason: 'At least one batch-size candidate must pass both 500-row provider verification trials.');
-        print('CONTACT_BATCH_TUNING_SELECTED ${jsonEncode({'batchSizeContacts': bestBatchSize, 'meanWallContactsPerSecond': bestRate, 'samples': tuning})}');
+        stdout.writeln('CONTACT_BATCH_TUNING_SELECTED ${jsonEncode({'batchSizeContacts': bestBatchSize, 'meanWallContactsPerSecond': bestRate, 'samples': tuning})}');
 
         const sizes = <int>[100, 500, 1000, 5000, 10000];
         final fullReports = <Map<String, Object?>>[];
         for (var i = 0; i < sizes.length; i++) {
           final count = sizes[i];
-          print('CONTACT_BENCHMARK_STAGE full_trial_start count=$count batch=${app.batchSize}');
+          stdout.writeln('CONTACT_BENCHMARK_STAGE full_trial_start count=$count batch=${app.batchSize}');
           final report = await _runVerifiedCase(
             appEventHandler: appEventHandler,
             count: count,
@@ -152,7 +152,7 @@ void main() {
             phone: (seed + i * 20000).toString(),
           );
           fullReports.add(report);
-          print('CONTACT_BENCHMARK ${jsonEncode({'testedProductBatchSize': app.batchSize, 'tuningWinner': bestBatchSize, 'result': report})}');
+          stdout.writeln('CONTACT_BENCHMARK ${jsonEncode({'testedProductBatchSize': app.batchSize, 'tuningWinner': bestBatchSize, 'result': report})}');
         }
 
         // Exercise the app-owned raw-contact deletion path independently of phone-row range deletion.
@@ -228,7 +228,7 @@ Future<Map<String, Object?>> _runVerifiedCase({
   final createStartedAt = DateTime.now().toUtc();
   final createRss = _RssSampler();
   final createWall = Stopwatch()..start();
-  print('CONTACT_BENCHMARK_STAGE create_start count=$count batch=$batchSize');
+  stdout.writeln('CONTACT_BENCHMARK_STAGE create_start count=$count batch=$batchSize');
   final createResult = await app.runCreate(
     phone,
     'Provider benchmark $count',
@@ -237,7 +237,7 @@ Future<Map<String, Object?>> _runVerifiedCase({
   );
   if (createResult == null) throw StateError('Creation did not return a result: ${app.op.value.message}');
   final create = createResult;
-  print('CONTACT_BENCHMARK_STAGE create_return count=$count created=${create.i("created")}');
+  stdout.writeln('CONTACT_BENCHMARK_STAGE create_return count=$count created=${create.i("created")}');
   await _waitForEvents(() => progress.createEventCount, count);
   final expectedLastPhone = (int.parse(phone) + count - 1).toString().padLeft(phone.length, '0');
   expect(app.op.value.lastOutcome, 'created');
@@ -247,7 +247,7 @@ Future<Map<String, Object?>> _runVerifiedCase({
   final createEndedAt = DateTime.now().toUtc();
   _expectUnitProgress(progress.createProcessedByOne, count, 'Creation processed count');
   final providerVerifiedCreated = await Bridge.previewRange(phone, count);
-  print('CONTACT_BENCHMARK_STAGE create_provider_check count=$count rows=$providerVerifiedCreated');
+  stdout.writeln('CONTACT_BENCHMARK_STAGE create_provider_check count=$count rows=$providerVerifiedCreated');
   final creationVerified = create.i('created') == count &&
       create.i('failed') == 0 &&
       create.i('unknown') == 0 &&
@@ -306,11 +306,11 @@ Future<Map<String, Object?>> _runVerifiedCase({
   final deleteStartedAt = DateTime.now().toUtc();
   final deleteRss = _RssSampler();
   final deleteWall = Stopwatch()..start();
-  print('CONTACT_BENCHMARK_STAGE delete_start count=$providerVerifiedCreated');
+  stdout.writeln('CONTACT_BENCHMARK_STAGE delete_start count=$providerVerifiedCreated');
   final deleteResult = await app.runDelete(phone: phone, count: count, expected: providerVerifiedCreated);
   if (deleteResult == null) throw StateError('Deletion did not return a result: ${app.op.value.message}');
   final deletion = deleteResult;
-  print('CONTACT_BENCHMARK_STAGE delete_return count=${deletion.i("deleted")}');
+  stdout.writeln('CONTACT_BENCHMARK_STAGE delete_return count=${deletion.i("deleted")}');
   await _waitForEvents(() => progress.deleteEventCount, providerVerifiedCreated);
   if (providerVerifiedCreated > 0) {
     expect(app.op.value.lastOutcome, 'deleted');
