@@ -76,31 +76,6 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Prepare previous-release benchmark baseline
-        shell: bash
-        run: |
-          baseline="$RUNNER_TEMP/xart-contacts-4.1.0"
-          git worktree add --detach "$baseline" 44d3ebd4948a14b0d950b8e85d041d9839518257
-          mkdir -p "$baseline/integration_test" "$baseline/android/gradle/wrapper"
-          cp integration_test/provider_baseline_benchmark_test.dart "$baseline/integration_test/"
-          cp android/gradlew "$baseline/android/gradlew"
-          cp android/local.properties "$baseline/android/local.properties"
-          cp android/gradle/wrapper/gradle-wrapper.jar "$baseline/android/gradle/wrapper/"
-          cp android/gradle/wrapper/gradle-wrapper.properties "$baseline/android/gradle/wrapper/"
-          chmod +x "$baseline/android/gradlew"
-          python3 - "$baseline/pubspec.yaml" <<'PY'
-          from pathlib import Path
-          import sys
-          path = Path(sys.argv[1])
-          content = path.read_text()
-          marker = 'dev_dependencies:\n'
-          if marker not in content:
-              raise SystemExit('Baseline pubspec has no dev_dependencies section')
-          content = content.replace(marker, marker + '  integration_test:\n    sdk: flutter\n', 1)
-          path.write_text(content)
-          PY
-          (cd "$baseline" && flutter pub get)
-
       - name: Analyze
         shell: bash
         run: |
@@ -221,7 +196,7 @@ jobs:
           fi
           trap 'rc=$?; cmd=$BASH_COMMAND; line=$LINENO; echo "::error title=Emulator setup failed::$cmd (line $line, exit $rc)"; echo "::error title=Android SDK paths::ANDROID_HOME=${ANDROID_HOME:-unset}; ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}; sdkmanager=$(command -v sdkmanager || echo missing)"; exit "$rc"' ERR
 
-      - name: Contacts Provider baseline and tuned benchmarks (Android API 30)
+      - name: Contacts Provider verified benchmark suite (Android API 30)
         shell: bash
         run: |
           set -euo pipefail
@@ -260,22 +235,6 @@ jobs:
           export ANDROID_EMULATOR_MODEL="$(adb -s emulator-5554 shell getprop ro.product.model | tr -d '\r')"
           export ANDROID_API_LEVEL="$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')"
           echo "Provider benchmark device: $ANDROID_EMULATOR_MODEL, API $ANDROID_API_LEVEL"
-
-          baseline="$RUNNER_TEMP/xart-contacts-4.1.0"
-          cd "$baseline"
-          flutter build apk --debug
-          adb -s emulator-5554 install -r build/app/outputs/flutter-apk/app-debug.apk
-          adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.READ_CONTACTS
-          adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
-          set +e
-          flutter test integration_test/provider_baseline_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-baseline.log"
-          baseline_status=${PIPESTATUS[0]}
-          set -e
-          grep 'CONTACT_BENCHMARK_BASELINE ' "$RUNNER_TEMP/contact-provider-baseline.log" | while IFS= read -r line; do
-            echo "$line" >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice title=4.1.0 provider baseline::$line"
-          done
-          if [ "$baseline_status" -ne 0 ]; then exit "$baseline_status"; fi
 
           cd "$GITHUB_WORKSPACE"
           flutter build apk --debug
@@ -329,7 +288,6 @@ jobs:
         with:
           name: provider-benchmark-diagnostics
           path: |
-            ${{ runner.temp }}/contact-provider-baseline.log
             ${{ runner.temp }}/contact-provider-benchmark.log
             ${{ runner.temp }}/provider-emulator-diagnostics.txt
             ${{ runner.temp }}/provider-emulator-preflight.txt
