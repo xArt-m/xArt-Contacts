@@ -260,10 +260,11 @@ jobs:
           adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.READ_CONTACTS
           adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
           set +e
-          flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
+          # Keep the performance gate focused on the Provider benchmark; lifecycle smoke coverage is separate.
+          flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded --plain-name 'Contacts Provider create/delete benchmark, batch tuning, and per-item verified progress' 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
             printf '%s\n' "$line"
             case "$line" in
-              CONTACT_BATCH_TUNING\ *|CONTACT_BATCH_TUNING_SELECTED\ *|CONTACT_BENCHMARK\ *|CONTACT_BENCHMARK_STAGE\ *)
+              *CONTACT_BATCH_TUNING\ *|*CONTACT_BATCH_TUNING_SELECTED\ *|*CONTACT_BENCHMARK\ *|*CONTACT_BENCHMARK_STAGE\ *)
                 summary_line="${line:0:3000}"
                 echo "$summary_line" >> "$GITHUB_STEP_SUMMARY"
                 echo "::notice title=Contacts Provider benchmark progress::$summary_line"
