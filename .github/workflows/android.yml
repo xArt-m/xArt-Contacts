@@ -134,6 +134,24 @@ jobs:
       - name: Install Android emulator runtime dependencies
         run: sudo apt-get update -qq && sudo apt-get install -y libpulse0
 
+      - name: Enable and verify Android emulator hardware acceleration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ ! -e /dev/kvm ]; then
+            echo '::error title=Android emulator acceleration unavailable::The runner does not expose /dev/kvm; x86_64 Android emulation cannot start without hardware acceleration.'
+            exit 1
+          fi
+          sudo chmod a+rw /dev/kvm
+          ls -l /dev/kvm
+          if ! output="$("$ANDROID_HOME/emulator/emulator" -accel-check 2>&1)"; then
+            printf '%s\n' "$output"
+            echo '::error title=Android emulator acceleration unavailable::KVM is present but the Android emulator cannot use it.'
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          echo "::notice title=Android emulator acceleration::$(printf '%s' "$output" | tr '\n' ' ' | cut -c1-1000)"
+
       - name: Prepare Android Provider benchmark emulator (API 30)
         shell: bash
         run: |
