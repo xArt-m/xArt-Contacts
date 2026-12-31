@@ -286,6 +286,12 @@ jobs:
                 [ -z "$line" ] || echo "::error title=Provider benchmark failure::${line:0:1800}"
               done <<< "$failure_lines"
             fi
+            progress_lines="$(grep -E '00:.*Contacts Provider benchmark|CONTACT_BENCHMARK_STAGE|CONTACT_BATCH_TUNING|CONTACT_BENCHMARK ' "$RUNNER_TEMP/contact-provider-benchmark.log" | tail -n 15 || true)"
+            if [ -n "$progress_lines" ]; then
+              while IFS= read -r line; do
+                [ -z "$line" ] || echo "::notice title=Provider benchmark last progress::${line:0:1800}"
+              done <<< "$progress_lines"
+            fi
             while IFS= read -r line; do
               [ -z "$line" ] || echo "::error title=Provider benchmark stack tail::${line:0:1800}"
             done < <(tail -n 12 "$RUNNER_TEMP/contact-provider-benchmark.log")

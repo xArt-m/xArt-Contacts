@@ -77,48 +77,49 @@ void main() {
     });
   }, timeout: const Timeout(Duration(minutes: 30)));
 
-  Future<void> runTuningRound(WidgetTester tester, int round) async {
+  Future<void> runTuningSample(WidgetTester tester, int round, int candidate) async {
     final appEventHandler = await _prepareBenchmarkApp(tester);
     await tester.runAsync(() async {
-      final roundCandidates = round == 0 ? candidates : candidates.reversed.toList();
-      for (final candidate in roundCandidates) {
-        stdout.writeln('CONTACT_BENCHMARK_STAGE tuning_trial_start round=${round + 1} batch=$candidate');
-        final report = await _runVerifiedCase(
-          appEventHandler: appEventHandler,
-          count: 500,
-          batchSize: candidate,
-          phone: (seed + 500000 + candidateIndex * 10000).toString(),
-        );
-        candidateIndex++;
-        final createStats = report['create'] as Map<String, Object?>;
-        final rate = (createStats['verifiedContactsPerSecondWall'] as num).toDouble();
-        final sample = <String, Object?>{'batchSizeContacts': candidate, 'round': round + 1, ...report};
-        tuning.add(sample);
-        if (report['verified'] == true) ratesByBatch.putIfAbsent(candidate, () => <double>[]).add(rate);
-        stdout.writeln('CONTACT_BATCH_TUNING ${jsonEncode(sample)}');
-      }
-      if (round == 1) {
-        for (final candidate in candidates) {
-          final rates = ratesByBatch[candidate];
-          if (rates == null || rates.length != 2) continue;
-          final meanRate = rates.reduce((a, b) => a + b) / rates.length;
-          if (meanRate > bestRate) {
-            bestRate = meanRate;
-            bestBatchSize = candidate;
-          }
-        }
-        expect(bestBatchSize, greaterThan(0), reason: 'At least one batch-size candidate must pass both 500-row provider verification trials.');
-        stdout.writeln('CONTACT_BATCH_TUNING_SELECTED ${jsonEncode({'batchSizeContacts': bestBatchSize, 'meanWallContactsPerSecond': bestRate, 'samples': tuning})}');
-      }
+      stdout.writeln('CONTACT_BENCHMARK_STAGE tuning_trial_start round=${round + 1} batch=$candidate');
+      final report = await _runVerifiedCase(
+        appEventHandler: appEventHandler,
+        count: 500,
+        batchSize: candidate,
+        phone: (seed + 500000 + candidateIndex * 10000).toString(),
+      );
+      candidateIndex++;
+      final createStats = report['create'] as Map<String, Object?>;
+      final rate = (createStats['verifiedContactsPerSecondWall'] as num).toDouble();
+      final sample = <String, Object?>{'batchSizeContacts': candidate, 'round': round + 1, ...report};
+      tuning.add(sample);
+      if (report['verified'] == true) ratesByBatch.putIfAbsent(candidate, () => <double>[]).add(rate);
+      stdout.writeln('CONTACT_BATCH_TUNING ${jsonEncode(sample)}');
     });
   }
 
-  testWidgets('Contacts Provider benchmark tuning round 1', (tester) async {
-    await runTuningRound(tester, 0);
-  }, timeout: Timeout.none);
+  for (var round = 0; round < 2; round++) {
+    final roundCandidates = round == 0 ? candidates : candidates.reversed.toList();
+    for (final candidate in roundCandidates) {
+      final roundIndex = round;
+      final selectedCandidate = candidate;
+      testWidgets('Contacts Provider benchmark tuning round ${roundIndex + 1}, batch $selectedCandidate', (tester) async {
+        await runTuningSample(tester, roundIndex, selectedCandidate);
+      }, timeout: Timeout.none);
+    }
+  }
 
-  testWidgets('Contacts Provider benchmark tuning round 2', (tester) async {
-    await runTuningRound(tester, 1);
+  testWidgets('Contacts Provider benchmark tuning selection', (tester) async {
+    for (final candidate in candidates) {
+      final rates = ratesByBatch[candidate];
+      if (rates == null || rates.length != 2) continue;
+      final meanRate = rates.reduce((a, b) => a + b) / rates.length;
+      if (meanRate > bestRate) {
+        bestRate = meanRate;
+        bestBatchSize = candidate;
+      }
+    }
+    expect(bestBatchSize, greaterThan(0), reason: 'At least one batch-size candidate must pass both 500-row provider verification trials.');
+    stdout.writeln('CONTACT_BATCH_TUNING_SELECTED ${jsonEncode({'batchSizeContacts': bestBatchSize, 'meanWallContactsPerSecond': bestRate, 'samples': tuning})}');
   }, timeout: Timeout.none);
 
   testWidgets('Contacts Provider benchmark sizes 100, 500, and 1000', (tester) async {
