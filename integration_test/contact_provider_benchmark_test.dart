@@ -77,41 +77,48 @@ void main() {
     });
   }, timeout: const Timeout(Duration(minutes: 30)));
 
-  testWidgets('Contacts Provider benchmark tuning sweep', (tester) async {
+  Future<void> runTuningRound(WidgetTester tester, int round) async {
     final appEventHandler = await _prepareBenchmarkApp(tester);
     await tester.runAsync(() async {
-      // Repeat in reverse order to reduce warm-up/order bias; every sample is fully provider-verified.
-      for (var round = 0; round < 2; round++) {
-        final roundCandidates = round == 0 ? candidates : candidates.reversed.toList();
-        for (final candidate in roundCandidates) {
-          stdout.writeln('CONTACT_BENCHMARK_STAGE tuning_trial_start round=${round + 1} batch=$candidate');
-          final report = await _runVerifiedCase(
-            appEventHandler: appEventHandler,
-            count: 500,
-            batchSize: candidate,
-            phone: (seed + 500000 + candidateIndex * 10000).toString(),
-          );
-          candidateIndex++;
-          final createStats = report['create'] as Map<String, Object?>;
-          final rate = (createStats['verifiedContactsPerSecondWall'] as num).toDouble();
-          final sample = <String, Object?>{'batchSizeContacts': candidate, 'round': round + 1, ...report};
-          tuning.add(sample);
-          if (report['verified'] == true) ratesByBatch.putIfAbsent(candidate, () => <double>[]).add(rate);
-          stdout.writeln('CONTACT_BATCH_TUNING ${jsonEncode(sample)}');
-        }
+      final roundCandidates = round == 0 ? candidates : candidates.reversed.toList();
+      for (final candidate in roundCandidates) {
+        stdout.writeln('CONTACT_BENCHMARK_STAGE tuning_trial_start round=${round + 1} batch=$candidate');
+        final report = await _runVerifiedCase(
+          appEventHandler: appEventHandler,
+          count: 500,
+          batchSize: candidate,
+          phone: (seed + 500000 + candidateIndex * 10000).toString(),
+        );
+        candidateIndex++;
+        final createStats = report['create'] as Map<String, Object?>;
+        final rate = (createStats['verifiedContactsPerSecondWall'] as num).toDouble();
+        final sample = <String, Object?>{'batchSizeContacts': candidate, 'round': round + 1, ...report};
+        tuning.add(sample);
+        if (report['verified'] == true) ratesByBatch.putIfAbsent(candidate, () => <double>[]).add(rate);
+        stdout.writeln('CONTACT_BATCH_TUNING ${jsonEncode(sample)}');
       }
-      for (final candidate in candidates) {
-        final rates = ratesByBatch[candidate];
-        if (rates == null || rates.length != 2) continue;
-        final meanRate = rates.reduce((a, b) => a + b) / rates.length;
-        if (meanRate > bestRate) {
-          bestRate = meanRate;
-          bestBatchSize = candidate;
+      if (round == 1) {
+        for (final candidate in candidates) {
+          final rates = ratesByBatch[candidate];
+          if (rates == null || rates.length != 2) continue;
+          final meanRate = rates.reduce((a, b) => a + b) / rates.length;
+          if (meanRate > bestRate) {
+            bestRate = meanRate;
+            bestBatchSize = candidate;
+          }
         }
+        expect(bestBatchSize, greaterThan(0), reason: 'At least one batch-size candidate must pass both 500-row provider verification trials.');
+        stdout.writeln('CONTACT_BATCH_TUNING_SELECTED ${jsonEncode({'batchSizeContacts': bestBatchSize, 'meanWallContactsPerSecond': bestRate, 'samples': tuning})}');
       }
-      expect(bestBatchSize, greaterThan(0), reason: 'At least one batch-size candidate must pass both 500-row provider verification trials.');
-      stdout.writeln('CONTACT_BATCH_TUNING_SELECTED ${jsonEncode({'batchSizeContacts': bestBatchSize, 'meanWallContactsPerSecond': bestRate, 'samples': tuning})}');
     });
+  }
+
+  testWidgets('Contacts Provider benchmark tuning round 1', (tester) async {
+    await runTuningRound(tester, 0);
+  }, timeout: Timeout.none);
+
+  testWidgets('Contacts Provider benchmark tuning round 2', (tester) async {
+    await runTuningRound(tester, 1);
   }, timeout: Timeout.none);
 
   testWidgets('Contacts Provider benchmark sizes 100, 500, and 1000', (tester) async {
@@ -267,6 +274,9 @@ Future<Map<String, Object?>> _runVerifiedCase({
     'Provider benchmark $count',
     count,
     batchSizeOverride: batchSize,
+  ).timeout(
+    const Duration(minutes: 10),
+    onTimeout: () => throw TimeoutException('Provider create call did not return for $count contacts at batch $batchSize.'),
   );
   if (createResult == null) throw StateError('Creation did not return a result: ${app.op.value.message}');
   final create = createResult;
@@ -340,7 +350,10 @@ Future<Map<String, Object?>> _runVerifiedCase({
   final deleteRss = _RssSampler();
   final deleteWall = Stopwatch()..start();
   stdout.writeln('CONTACT_BENCHMARK_STAGE delete_start count=$providerVerifiedCreated');
-  final deleteResult = await app.runDelete(phone: phone, count: count, expected: providerVerifiedCreated);
+  final deleteResult = await app.runDelete(phone: phone, count: count, expected: providerVerifiedCreated).timeout(
+    const Duration(minutes: 10),
+    onTimeout: () => throw TimeoutException('Provider delete call did not return for $providerVerifiedCreated contacts.'),
+  );
   if (deleteResult == null) throw StateError('Deletion did not return a result: ${app.op.value.message}');
   final deletion = deleteResult;
   stdout.writeln('CONTACT_BENCHMARK_STAGE delete_return count=${deletion.i("deleted")}');
@@ -409,11 +422,11 @@ Future<void> _waitForAtLeast(int Function() eventCount, int minimum) async {
 }
 
 Future<void> _waitForEvents(int Function() eventCount, int expected) async {
-  final deadline = DateTime.now().add(const Duration(hours: 3));
+  final deadline = DateTime.now().add(const Duration(minutes: 5));
   while (eventCount() < expected && DateTime.now().isBefore(deadline)) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
-  expect(eventCount(), expected, reason: 'Every target needs exactly one native progress event; no counter coalescing is accepted.');
+  expect(eventCount(), expected, reason: 'Expected $expected native progress events, received ${eventCount()}; no counter coalescing is accepted.');
 }
 
 void _expectUnitProgress(bool passed, int count, String label) {
