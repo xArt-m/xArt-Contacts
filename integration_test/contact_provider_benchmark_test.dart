@@ -130,7 +130,7 @@ void main() {
       final selectedCandidate = candidate;
       testWidgets('Contacts Provider benchmark tuning round ${roundIndex + 1}, batch $selectedCandidate', (tester) async {
         await runTuningSample(tester, roundIndex, selectedCandidate);
-      }, timeout: Timeout.none);
+      }, timeout: const Timeout(Duration(minutes: 300)));
     }
   }
 
@@ -146,7 +146,7 @@ void main() {
     }
     expect(bestBatchSize, greaterThan(0), reason: 'At least one batch-size candidate must pass both 500-row provider verification trials.');
     _stage('CONTACT_BATCH_TUNING_SELECTED ${jsonEncode({'batchSizeContacts': bestBatchSize, 'meanWallContactsPerSecond': bestRate, 'samples': tuning})}');
-  }, timeout: Timeout.none);
+  }, timeout: const Timeout(Duration(minutes: 300)));
 
   testWidgets('Contacts Provider benchmark sizes 100, 500, and 1000', (tester) async {
     final appEventHandler = await _prepareBenchmarkApp(tester);
@@ -162,7 +162,7 @@ void main() {
         );
       }
     });
-  }, timeout: Timeout.none);
+  }, timeout: const Timeout(Duration(minutes: 300)));
 
   testWidgets('Contacts Provider benchmark size 5000', (tester) async {
     final appEventHandler = await _prepareBenchmarkApp(tester);
@@ -176,7 +176,7 @@ void main() {
         reports: fullReports,
       );
     });
-  }, timeout: Timeout.none);
+  }, timeout: const Timeout(Duration(minutes: 300)));
 
   testWidgets('Contacts Provider benchmark size 10000', (tester) async {
     final appEventHandler = await _prepareBenchmarkApp(tester);
@@ -190,7 +190,7 @@ void main() {
         reports: fullReports,
       );
     });
-  }, timeout: Timeout.none);
+  }, timeout: const Timeout(Duration(minutes: 300)));
 
   testWidgets('Contacts Provider benchmark final ownership, history, and performance verification', (tester) async {
     await _prepareBenchmarkApp(tester);
@@ -246,7 +246,7 @@ void main() {
       }
       expect(gateFailures, isEmpty, reason: 'Release performance/correctness gate failed: $gateFailures; measurements: $fullSummary');
     });
-  }, timeout: Timeout.none);
+  }, timeout: const Timeout(Duration(minutes: 300)));
 }
 
 Future<void Function(String event, Map<String, dynamic> data)?> _prepareBenchmarkApp(WidgetTester tester) async {
