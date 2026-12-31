@@ -156,7 +156,11 @@ void main() {
           final createStats = sample['create'] as Map<String, Object?>;
           return sum + ((createStats['providerQueryVerifiedCreated'] as num?)?.toInt() ?? 0);
         });
-        expect(deletedHistory.total, greaterThanOrEqualTo(16601 + tunedRowsDeleted));
+        final fullRowsDeleted = fullReports.fold<int>(0, (sum, report) {
+          final createStats = report['create'] as Map<String, Object?>;
+          return sum + ((createStats['providerQueryVerifiedCreated'] as num?)?.toInt() ?? 0);
+        });
+        expect(deletedHistory.total, greaterThanOrEqualTo(tunedRowsDeleted + fullRowsDeleted + 1));
 
         final fullSummary = fullReports.map((report) {
           final createStats = report['create'] as Map<String, Object?>;

@@ -242,13 +242,19 @@ jobs:
           adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.READ_CONTACTS
           adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
           set +e
-          flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log"
-          test_status=${PIPESTATUS[0]}
-          set -e
-          grep -E 'CONTACT_(BENCHMARK|BATCH_TUNING(_SELECTED)?) ' "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
-            echo "$line" >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice title=Android Contacts Provider benchmark::$line"
+          flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
+            printf '%s\n' "$line"
+            case "$line" in
+              CONTACT_BATCH_TUNING\ *|CONTACT_BATCH_TUNING_SELECTED\ *|CONTACT_BENCHMARK\ *)
+                summary_line="${line:0:3000}"
+                echo "$summary_line" >> "$GITHUB_STEP_SUMMARY"
+                echo "::notice title=Contacts Provider benchmark progress::$summary_line"
+                ;;
+            esac
           done
+          pipeline_status=("${PIPESTATUS[@]}")
+          test_status=${pipeline_status[0]}
+          set -e
           exit "$test_status"
 
       - name: Capture emulator diagnostics
