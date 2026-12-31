@@ -292,6 +292,12 @@ jobs:
                 [ -z "$line" ] || echo "::notice title=Provider benchmark last progress::${line:0:1800}"
               done <<< "$progress_lines"
             fi
+            host_stage_log="$(tail -n 80 "$RUNNER_TEMP/provider-benchmark-stage.log" 2>/dev/null || true)"
+            if [ -n "$host_stage_log" ]; then
+              while IFS= read -r line; do
+                [ -z "$line" ] || echo "::notice title=Provider benchmark host stage::$line"
+              done <<< "$host_stage_log"
+            fi
             device_stage_log="$(adb -s emulator-5554 shell run-as com.xart.contacts cat cache/provider-benchmark-stage.log 2>/dev/null | tr -d '\r' || true)"
             if [ -n "$device_stage_log" ]; then
               {

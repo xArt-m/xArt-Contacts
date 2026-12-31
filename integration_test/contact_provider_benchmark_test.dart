@@ -11,11 +11,25 @@ import 'package:xart_contacts/main.dart' show Shell;
 void _stage(String message) {
   final line = 'CONTACT_BENCHMARK_STAGE $message';
   stdout.writeln(line);
-  try {
-    File('${Directory.systemTemp.path}/provider-benchmark-stage.log')
-        .writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
-  } catch (_) {
-    // CI retrieves device-local stage markers with adb run-as; stdout is the fallback.
+  final runnerTemp = Platform.environment['RUNNER_TEMP'];
+  final paths = <String>{
+    '${Directory.systemTemp.path}/provider-benchmark-stage.log',
+    if (runnerTemp != null) '$runnerTemp/provider-benchmark-stage.log',
+  };
+  for (final path in paths) {
+    try {
+      File(path).writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
+    } catch (_) {
+      // The integration test may execute in the app process or the host test runner.
+    }
+  }
+  final summaryPath = Platform.environment['GITHUB_STEP_SUMMARY'];
+  if (summaryPath != null) {
+    try {
+      File(summaryPath).writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
+    } catch (_) {
+      // The summary file is available only to the host test runner.
+    }
   }
 }
 
