@@ -209,7 +209,7 @@ void main() {
         Bridge.onEvent = appEventHandler;
       });
     },
-    timeout: const Timeout(Duration(minutes: 300)),
+    timeout: Timeout.none,
   );
 }
 

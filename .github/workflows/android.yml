@@ -261,7 +261,7 @@ jobs:
           adb -s emulator-5554 shell pm grant com.xart.contacts android.permission.WRITE_CONTACTS
           set +e
           # Keep the performance gate focused on the Provider benchmark; lifecycle smoke coverage is separate.
-          timeout 45m flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded --ignore-timeouts --plain-name 'Contacts Provider create/delete benchmark, batch tuning, and per-item verified progress' 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
+          timeout 45m flutter test integration_test/contact_provider_benchmark_test.dart -d emulator-5554 --reporter=expanded --timeout none --plain-name 'Contacts Provider create/delete benchmark, batch tuning, and per-item verified progress' 2>&1 | tee "$RUNNER_TEMP/contact-provider-benchmark.log" | while IFS= read -r line; do
             printf '%s\n' "$line"
             case "$line" in
               *CONTACT_BATCH_TUNING\ *|*CONTACT_BATCH_TUNING_SELECTED\ *|*CONTACT_BENCHMARK\ *|*CONTACT_BENCHMARK_STAGE\ *)
