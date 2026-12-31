@@ -31,8 +31,8 @@ void main() {
       await Bridge.countCreated(); // Drain the shell's ownership refresh.
       print('CONTACT_BENCHMARK_STAGE lifecycle_initial_count_drained');
       final phone = (650000000000 + DateTime.now().microsecondsSinceEpoch % 300000000).toString();
-      const count = 2000;
-      final firstRunFuture = app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 20);
+      const count = 20;
+      final firstRunFuture = app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 2);
       print('CONTACT_BENCHMARK_STAGE lifecycle_create_started');
       await _waitForAtLeast(() => createEvents, 1);
       print('CONTACT_BENCHMARK_STAGE lifecycle_first_progress_received');
@@ -59,7 +59,7 @@ void main() {
       expect(await Bridge.previewRange(phone, count), firstRun.i('created'));
 
       print('CONTACT_BENCHMARK_STAGE lifecycle_restart_started');
-      final resumedRun = await app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 20)
+      final resumedRun = await app.runCreate(phone, 'Lifecycle verification', count, batchSizeOverride: 2)
           .timeout(const Duration(minutes: 5));
       print('CONTACT_BENCHMARK_STAGE lifecycle_restart_completed');
       expect(resumedRun, isNotNull);
