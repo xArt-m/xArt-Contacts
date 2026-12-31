@@ -381,7 +381,7 @@ class PageScaffold extends StatelessWidget {
     final list = ListView(
       physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
       cacheExtent: 600,
-      padding: EdgeInsets.fromLTRB(18, MediaQuery.of(context).padding.top + 52, 18, 140),
+      padding: EdgeInsets.fromLTRB(18, MediaQuery.of(context).padding.top + 52, 18, 24 + MediaQuery.of(context).padding.bottom),
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),

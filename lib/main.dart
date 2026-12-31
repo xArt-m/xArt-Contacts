@@ -5,9 +5,7 @@ import 'core/i18n.dart';
 import 'core/state.dart';
 import 'core/theme.dart';
 import 'pages/create.dart';
-import 'pages/settings.dart';
 import 'ui/capsule.dart';
-import 'ui/dock.dart';
 import 'ui/splash.dart';
 
 void main() {
@@ -75,55 +73,18 @@ class _SplashHostState extends State<_SplashHost> {
   }
 }
 
-class Shell extends StatefulWidget {
+class Shell extends StatelessWidget {
   const Shell({super.key});
-  @override
-  State<Shell> createState() => _ShellState();
-}
-
-class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
-  int tab = 0;
-  late final AnimationController _t = AnimationController(vsync: this, duration: const Duration(milliseconds: 200))..value = 1;
-
-  @override
-  void initState() {
-    super.initState();
-    app.refreshCount();
-  }
-
-  void go(int i) {
-    if (i == tab) return;
-    setState(() => tab = i);
-    _t.forward(from: 0);
-  }
-
-  @override
-  void dispose() {
-    _t.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.of(context).padding.top;
     return Scaffold(
-      extendBody: true,
       body: Stack(children: [
         const Positioned.fill(child: AuroraBackground()),
-        FadeTransition(
-          opacity: CurvedAnimation(parent: _t, curve: Curves.easeOut),
-          child: IndexedStack(index: tab, children: const [CreatePage(), SettingsPage()]),
-        ),
+        const CreatePage(),
         Positioned(top: top > 14 ? top - 8 : 4, left: 0, right: 0, child: const Center(child: OpCapsule())),
       ]),
-      bottomNavigationBar: FloatDock(
-        index: tab,
-        onTap: go,
-        items: [
-          DockItem(Icons.person_add_alt_outlined, Icons.person_add_alt_1_rounded, 'nav_create'.tr),
-          DockItem(Icons.tune_rounded, Icons.tune_rounded, 'nav_settings'.tr),
-        ],
-      ),
     );
   }
 }

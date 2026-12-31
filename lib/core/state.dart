@@ -91,12 +91,12 @@ class OpState {
 }
 
 class AppState extends ChangeNotifier {
-  final ValueNotifier<String> langN = ValueNotifier<String>('en');
+  final ValueNotifier<String> langN = ValueNotifier<String>('fa');
   final ValueNotifier<OpState> op = ValueNotifier<OpState>(const OpState());
   final ValueNotifier<int> deviceCount = ValueNotifier<int>(-1); // -1 = unknown yet
   Stopwatch? _operationClock;
   Timer? _elapsedTicker;
-  String lang = 'en';
+  String lang = 'fa';
   double glass = 0.35;
   int themeIdx = 0;
   final int batchSize = 400;
@@ -107,7 +107,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> boot() async {
     final p = await SharedPreferences.getInstance();
-    lang = p.getString('lang') ?? 'en';
+    lang = p.getString('lang') ?? 'fa';
     glass = p.getDouble('transp') ?? 0.35;
     themeIdx = p.getInt('theme') ?? 0;
     lite = p.getBool('lite') ?? false;
@@ -292,7 +292,6 @@ class AppState extends ChangeNotifier {
       final pending = (count - op.value.processed).clamp(0, count).toInt();
       op.value = op.value.copy(phase: OpPhase.error, pending: pending, remaining: pending, elapsedMs: elapsedMs, message: '$error');
     }
-    refreshCount();
     return operationResult;
   }
 
@@ -337,7 +336,6 @@ class AppState extends ChangeNotifier {
       final elapsedMs = _stopOperationClock();
       op.value = op.value.copy(phase: OpPhase.error, elapsedMs: elapsedMs, message: '$error');
     }
-    refreshCount();
     return operationResult;
   }
 
